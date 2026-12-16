@@ -392,7 +392,7 @@ Your model might look like this:
 And your loader would look like this:
 
 .. code-block:: python
-    :emphasize-lines: 11-13
+    :emphasize-lines: 11
 
     from myapp.models import Person
     from django.core.management.base import BaseCommand
@@ -527,7 +527,7 @@ Your model might look like this:
 You could export only the name field by providing it as an extra parameter.
 
 .. code-block:: python
-    :emphasize-lines: 10
+    :emphasize-lines: 8
 
     from myapp.models import Person
     from django.core.management.base import BaseCommand
@@ -567,7 +567,7 @@ You can reach across to related tables during an export by adding their fields t
 
 
 .. code-block:: python
-    :emphasize-lines: 12
+    :emphasize-lines: 8-10
 
     from myapp.models import Person
     from django.core.management.base import BaseCommand
