@@ -1,5 +1,4 @@
-"""
-Compatibility layer between psycopg2 and psycopg3 (psycopg) for COPY operations.
+"""Compatibility layer between psycopg2 and psycopg3 (psycopg) for COPY operations.
 
 This module provides a unified interface for PostgreSQL COPY operations that works with
 both psycopg2 and psycopg3 database drivers. It automatically detects which driver is
@@ -18,44 +17,60 @@ from __future__ import annotations
 
 import typing
 
+if typing.TYPE_CHECKING:
+    import contextlib
+
 
 # Define a protocol for cursor objects that have the methods we need
 class CursorProtocol(typing.Protocol):
     """Protocol for database cursor objects."""
 
-    def copy_expert(self, sql: str, file: typing.TextIO | typing.BinaryIO) -> None: ...
+    def copy_expert(self, sql: str, file: typing.TextIO | typing.BinaryIO) -> None:
+        """Run a COPY statement with psycopg2."""
+        ...
+
     def copy(
-        self, sql: str, params: typing.Sequence[typing.Any] | None = None
-    ) -> typing.Any: ...
+        self, sql: str, params: typing.Sequence[object] | None = None
+    ) -> contextlib.AbstractContextManager[typing.Any]:
+        """Run a COPY statement with psycopg3."""
+        ...
 
 
 # Define a protocol for file-like objects
 class FilelikeProtocol(typing.Protocol):
     """Protocol for file-like objects."""
 
-    def read(self, size: int = -1) -> str | bytes: ...
-    def write(self, data: str | bytes) -> int: ...
+    def read(self, size: int = -1) -> str | bytes:
+        """Read up to size characters or bytes."""
+        ...
+
+    def write(self, data: str | bytes) -> int:
+        """Write characters or bytes."""
+        ...
 
 
 try:
     # Try to import psycopg (version 3)
-    import psycopg  # noqa: F401  just detect the presence of psycopg(3)
     from io import TextIOBase
+
+    import psycopg
+
+    # Just detect the presence of psycopg(3)
+    _psycopg_version = psycopg.__name__
 
     # Buffer size for reading data in chunks
     BUFFER_SIZE = 128 * 1024
 
     # Type alias for text or binary file-like objects
-    FileObj = typing.Union[typing.TextIO, typing.BinaryIO]
+    FileObj = typing.TextIO | typing.BinaryIO
 
     def copy_to(
         cursor: CursorProtocol,
         sql: str,
-        params: typing.Sequence[typing.Any],
+        params: typing.Sequence[object],
         destination: FileObj,
     ) -> None:
-        """
-        Copy data from the database to a file-like object using psycopg3.
+        """Copy data from the database to a file-like object using psycopg3.
 
         Args:
             cursor: A psycopg3 cursor object
@@ -81,22 +96,21 @@ try:
                 # Decode the data if necessary and write to the destination
                 if is_text:
                     # For text destinations, we need to decode to str
-                    text_dest = typing.cast(typing.TextIO, destination)
+                    text_dest = typing.cast("typing.TextIO", destination)
                     # Handle both bytes and memoryview objects
                     if isinstance(data, memoryview):
                         data = data.tobytes()
                     text_dest.write(data.decode("utf-8"))
                 else:
                     # For binary destinations, we keep as bytes
-                    binary_dest = typing.cast(typing.BinaryIO, destination)
+                    binary_dest = typing.cast("typing.BinaryIO", destination)
                     # Handle both bytes and memoryview objects
                     if isinstance(data, memoryview):
                         data = data.tobytes()
                     binary_dest.write(data)
 
     def copy_from(cursor: CursorProtocol, sql: str, source: FileObj) -> None:
-        """
-        Copy data from a file-like object to the database using psycopg3.
+        """Copy data from a file-like object to the database using psycopg3.
 
         Args:
             cursor: A psycopg3 cursor object
@@ -122,11 +136,10 @@ except ImportError:
     def copy_to(
         cursor: CursorProtocol,
         sql: str,
-        params: typing.Sequence[typing.Any],
+        params: typing.Sequence[object],
         destination: typing.TextIO | typing.BinaryIO,
     ) -> None:
-        """
-        Copy data from the database to a file-like object using psycopg2.
+        """Copy data from the database to a file-like object using psycopg2.
 
         Args:
             cursor: A psycopg2 cursor object
@@ -149,8 +162,7 @@ except ImportError:
         sql: str,
         source: typing.TextIO | typing.BinaryIO,
     ) -> None:
-        """
-        Copy data from a file-like object to the database using psycopg2.
+        """Copy data from a file-like object to the database using psycopg2.
 
         Args:
             cursor: A psycopg2 cursor object

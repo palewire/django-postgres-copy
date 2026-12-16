@@ -1,6 +1,7 @@
 import csv
 import io
 import os
+import pathlib
 from datetime import date
 from unittest import mock
 
@@ -32,7 +33,7 @@ except ImportError:
 
 
 class BaseTest(TestCase):
-    databases = ["default", "sqlite", "other", "secondary"]
+    databases = frozenset(["default", "sqlite", "other", "secondary"])
 
     def setUp(self):
         self.data_dir = os.path.join(os.path.dirname(__file__), "data")
@@ -63,15 +64,17 @@ class PostgresCopyToTest(BaseTest):
 
     def tearDown(self):
         super().tearDown()
-        if os.path.exists(self.export_path):
-            os.remove(self.export_path)
+        if pathlib.Path(self.export_path).exists():
+            pathlib.Path(self.export_path).unlink()
 
-    def _load_objects(
-        self, file_path, mapping=dict(name="NAME", number="NUMBER", dt="DATE")
-    ):
+    def _load_objects(self, file_path, mapping=None):
+        if mapping is None:
+            mapping = {"name": "NAME", "number": "NUMBER", "dt": "DATE"}
         MockObject.objects.from_csv(file_path, mapping)
 
-    def _load_secondary_objects(self, file_path, mapping=dict(text="TEXT")):
+    def _load_secondary_objects(self, file_path, mapping=None):
+        if mapping is None:
+            mapping = {"text": "TEXT"}
         SecondaryMockObject.objects.from_csv(file_path, mapping)
 
     # These tests are using simple enough databases that they can safely proceed
@@ -83,8 +86,8 @@ class PostgresCopyToTest(BaseTest):
     def test_export(self, _):
         self._load_objects(self.name_path)
         MockObject.objects.to_csv(self.export_path)
-        self.assertTrue(os.path.exists(self.export_path))
-        reader = csv.DictReader(open(self.export_path))
+        self.assertTrue(pathlib.Path(self.export_path).exists())
+        reader = csv.DictReader(pathlib.Path(self.export_path).open())
         self.assertTrue(["BEN", "JOE", "JANE"], [i["name"] for i in reader])
 
     @mock.patch("django.db.connection.validate_no_atomic_block")
@@ -113,13 +116,13 @@ class PostgresCopyToTest(BaseTest):
     def test_export_header_setting(self, _):
         self._load_objects(self.name_path)
         MockObject.objects.to_csv(self.export_path)
-        reader = csv.DictReader(open(self.export_path))
+        reader = csv.DictReader(pathlib.Path(self.export_path).open())
         self.assertTrue(["BEN", "JOE", "JANE"], [i["name"] for i in reader])
         MockObject.objects.to_csv(self.export_path, header=True)
-        reader = csv.DictReader(open(self.export_path))
+        reader = csv.DictReader(pathlib.Path(self.export_path).open())
         self.assertTrue(["BEN", "JOE", "JANE"], [i["name"] for i in reader])
         MockObject.objects.to_csv(self.export_path, header=False)
-        reader = csv.DictReader(open(self.export_path))
+        reader = csv.DictReader(pathlib.Path(self.export_path).open())
         with self.assertRaises(KeyError):
             [i["name"] for i in reader]
         self.assertTrue(["JOE", "JANE"], [i["BEN"] for i in reader])
@@ -128,21 +131,21 @@ class PostgresCopyToTest(BaseTest):
     def test_export_delimiter(self, _):
         self._load_objects(self.name_path)
         MockObject.objects.to_csv(self.export_path, delimiter=";")
-        self.assertTrue(os.path.exists(self.export_path))
-        reader = csv.DictReader(open(self.export_path), delimiter=";")
+        self.assertTrue(pathlib.Path(self.export_path).exists())
+        reader = csv.DictReader(pathlib.Path(self.export_path).open(), delimiter=";")
         self.assertTrue(["BEN", "JOE", "JANE"], [i["name"] for i in reader])
 
     @mock.patch("django.db.connection.validate_no_atomic_block")
     def test_export_null_string(self, _):
         self._load_objects(self.blank_null_path)
         MockObject.objects.to_csv(self.export_path)
-        self.assertTrue(os.path.exists(self.export_path))
-        reader = csv.DictReader(open(self.export_path))
+        self.assertTrue(pathlib.Path(self.export_path).exists())
+        reader = csv.DictReader(pathlib.Path(self.export_path).open())
         self.assertTrue(["1", "2", "3", "", ""], [i["num"] for i in reader])
 
         MockObject.objects.to_csv(self.export_path, null="NULL")
-        self.assertTrue(os.path.exists(self.export_path))
-        reader = csv.DictReader(open(self.export_path))
+        self.assertTrue(pathlib.Path(self.export_path).exists())
+        reader = csv.DictReader(pathlib.Path(self.export_path).open())
         self.assertTrue(["1", "2", "3", "NULL", ""], [i["num"] for i in reader])
 
     @mock.patch("django.db.connection.validate_no_atomic_block")
@@ -151,16 +154,16 @@ class PostgresCopyToTest(BaseTest):
 
         # Single column being force_quoted with pipes
         MockObject.objects.to_csv(self.export_path, quote="|", force_quote="NAME")
-        self.assertTrue(os.path.exists(self.export_path))
-        reader = csv.DictReader(open(self.export_path))
+        self.assertTrue(pathlib.Path(self.export_path).exists())
+        reader = csv.DictReader(pathlib.Path(self.export_path).open())
         self.assertTrue(["|BEN|", "|JOE|", "|JANE|"], [i["name"] for i in reader])
 
         # Multiple columns passed as a list and force_quoted with pipes
         MockObject.objects.to_csv(
             self.export_path, quote="|", force_quote=["NAME", "DT"]
         )
-        self.assertTrue(os.path.exists(self.export_path))
-        reader = csv.DictReader(open(self.export_path))
+        self.assertTrue(pathlib.Path(self.export_path).exists())
+        reader = csv.DictReader(pathlib.Path(self.export_path).open())
         self.assertTrue(
             [
                 ("|BEN|", "|2012-01-01|"),
@@ -172,8 +175,8 @@ class PostgresCopyToTest(BaseTest):
 
         # All columns force_quoted with pipes
         MockObject.objects.to_csv(self.export_path, quote="|", force_quote=True)
-        self.assertTrue(os.path.exists(self.export_path))
-        reader = csv.DictReader(open(self.export_path))
+        self.assertTrue(pathlib.Path(self.export_path).exists())
+        reader = csv.DictReader(pathlib.Path(self.export_path).open())
         reader = next(reader)
         self.assertTrue(["|BEN|", "|1|", "|2012-01-01|"], list(reader.values())[1:])
 
@@ -224,14 +227,14 @@ class PostgresCopyToTest(BaseTest):
     def test_filter(self, _):
         self._load_objects(self.name_path)
         MockObject.objects.filter(name="BEN").to_csv(self.export_path)
-        reader = csv.DictReader(open(self.export_path))
+        reader = csv.DictReader(pathlib.Path(self.export_path).open())
         self.assertTrue(["BEN"], [i["name"] for i in reader])
 
     @mock.patch("django.db.connection.validate_no_atomic_block")
     def test_fewer_fields(self, _):
         self._load_objects(self.name_path)
         MockObject.objects.to_csv(self.export_path, "name")
-        reader = csv.DictReader(open(self.export_path))
+        reader = csv.DictReader(pathlib.Path(self.export_path).open())
         for row in reader:
             self.assertTrue(row["name"] in ["BEN", "JOE", "JANE"])
             self.assertTrue(len(row.keys()), 1)
@@ -247,7 +250,7 @@ class PostgresCopyToTest(BaseTest):
         MockFKObject.objects.to_csv(
             self.export_path, "name", "parent__id", "parent__name"
         )
-        reader = csv.DictReader(open(self.export_path))
+        reader = csv.DictReader(pathlib.Path(self.export_path).open())
         for row in reader:
             self.assertTrue(row["parent_id"] in ["1", "2", "3"])
             self.assertTrue(len(row.keys()), 3)
@@ -256,7 +259,7 @@ class PostgresCopyToTest(BaseTest):
     def test_annotate(self, _):
         self._load_objects(self.name_path)
         MockObject.objects.annotate(name_count=Count("name")).to_csv(self.export_path)
-        reader = csv.DictReader(open(self.export_path))
+        reader = csv.DictReader(pathlib.Path(self.export_path).open())
         for row in reader:
             self.assertTrue("name_count" in row)
             self.assertTrue(row["name_count"] == "1")
@@ -267,7 +270,7 @@ class PostgresCopyToTest(BaseTest):
         MockObject.objects.extra(select={"lower": 'LOWER("name")'}).to_csv(
             self.export_path
         )
-        reader = csv.DictReader(open(self.export_path))
+        reader = csv.DictReader(pathlib.Path(self.export_path).open())
         for row in reader:
             self.assertTrue("lower" in row)
 
@@ -277,13 +280,13 @@ class PostgresCopyToTest(BaseTest):
         self._load_secondary_objects(self.secondarydb_path)
 
         MockObject.objects.to_csv(self.export_path)
-        self.assertTrue(os.path.exists(self.export_path))
-        reader = csv.DictReader(open(self.export_path))
+        self.assertTrue(pathlib.Path(self.export_path).exists())
+        reader = csv.DictReader(pathlib.Path(self.export_path).open())
         self.assertTrue(["BEN", "JOE", "JANE"], [i["name"] for i in reader])
 
         SecondaryMockObject.objects.to_csv(self.export_path)
-        self.assertTrue(os.path.exists(self.export_path))
-        reader = csv.DictReader(open(self.export_path))
+        self.assertTrue(pathlib.Path(self.export_path).exists())
+        reader = csv.DictReader(pathlib.Path(self.export_path).open())
         items = [i["text"] for i in reader]
         self.assertEqual(len(items), 3)
         self.assertEqual(
@@ -339,7 +342,7 @@ class PostgresCopyFromTest(BaseTest):
 
     @mock.patch("django.db.connection.validate_no_atomic_block")
     def test_simple_save_with_fileobject(self, _):
-        f = open(self.name_path)
+        f = pathlib.Path(self.name_path).open()
         MockObject.objects.from_csv(f, dict(name="NAME", number="NUMBER", dt="DATE"))
         self.assertEqual(MockObject.objects.count(), 3)
         self.assertEqual(MockObject.objects.get(name="BEN").number, 1)
@@ -347,7 +350,7 @@ class PostgresCopyFromTest(BaseTest):
 
     @mock.patch("django.db.connection.validate_no_atomic_block")
     def test_save_with_binary_fileobject(self, _):
-        f = open(self.name_path, "rb")
+        f = pathlib.Path(self.name_path).open("rb")
         MockObject.objects.from_csv(f, dict(name="NAME", number="NUMBER", dt="DATE"))
         self.assertEqual(MockObject.objects.count(), 3)
         self.assertEqual(MockObject.objects.get(name="BEN").number, 1)
@@ -356,7 +359,7 @@ class PostgresCopyFromTest(BaseTest):
     def test_atomic_block(self):
         with transaction.atomic():
             try:
-                f = open(self.name_path)
+                f = pathlib.Path(self.name_path).open()
                 MockObject.objects.from_csv(
                     f, dict(name="NAME", number="NUMBER", dt="DATE")
                 )
@@ -703,10 +706,10 @@ class MultiDbTest(BaseTest):
         MockObject.objects.from_csv(self.name_path, mapping)
         export_path = os.path.join(os.path.dirname(__file__), "default.csv")
         MockObject.objects.to_csv(export_path)
-        self.assertTrue(os.path.exists(export_path))
-        reader = csv.DictReader(open(export_path))
+        self.assertTrue(pathlib.Path(export_path).exists())
+        reader = csv.DictReader(pathlib.Path(export_path).open())
         self.assertTrue(["BEN", "JOE", "JANE"], [i["name"] for i in reader])
-        os.remove(export_path)
+        pathlib.Path(export_path).unlink()
 
     @mock.patch("django.db.connection.validate_no_atomic_block")
     def test_to_csv_from_alt_db(self, _):
@@ -715,8 +718,8 @@ class MultiDbTest(BaseTest):
         MockObject.objects.from_csv(self.name_path, mapping, using="other")
         export_path = os.path.join(os.path.dirname(__file__), "other.csv")
         MockObject.objects.using("other").to_csv(export_path)
-        self.assertTrue(os.path.exists(export_path))
-        reader = csv.DictReader(open(export_path))
+        self.assertTrue(pathlib.Path(export_path).exists())
+        reader = csv.DictReader(pathlib.Path(export_path).open())
         self.assertTrue(["BEN", "JOE", "JANE"], [i["name"] for i in reader])
         MockObject.objects.using("other").all().delete()
-        os.remove(export_path)
+        pathlib.Path(export_path).unlink()
