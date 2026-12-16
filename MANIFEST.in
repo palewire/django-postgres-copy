@@ -9,7 +9,7 @@ include LICENSE
 include Makefile
 include README.md
 include uv.lock
-recursive-include docs *.rst *.py Makefile
+recursive-include docs *.md *.py Makefile
 recursive-include scripts *.py *.json
 recursive-include tests *.py *.csv
 recursive-include .github *
