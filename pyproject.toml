@@ -199,6 +199,10 @@ omit = ["*/__pycache__/*"]
 [tool.ty.environment]
 python-version = "3.11"
 
+[tool.ty.analysis]
+# psycopg 3 is optional: the library falls back to psycopg 2 when it is missing.
+allowed-unresolved-imports = ["psycopg"]
+
 [tool.ty.src]
 include = ["postgres_copy"]
 exclude = [
