@@ -1,1 +1,10 @@
-*       @palewire
+# These paths shape how the project is built, checked and reviewed by people and
+# assistants, so changes to them should always get a person's review.
+* @palewire
+/.github/ @palewire
+/AGENTS.md @palewire
+/.github/skills/ @palewire
+/.github/instructions/ @palewire
+/.github/copilot-instructions.md @palewire
+/.github/CODEOWNERS @palewire
+/scripts/suppression_baseline.json @palewire
