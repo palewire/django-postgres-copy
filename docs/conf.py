@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-import os
 import sys
-from datetime import datetime
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
-sys.path.insert(0, os.path.abspath(".."))
+sys.path.insert(0, str(Path("..").resolve()))
 
 source_suffix = ".rst"
 master_doc = "index"
 
 project = "django-postgres-copy"
-year = datetime.now().year
+year = datetime.now(UTC).year
 copyright = f"{year} palewire"
 
 exclude_patterns = ["_build"]

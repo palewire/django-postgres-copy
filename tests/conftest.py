@@ -1,32 +1,35 @@
 import os
 from pathlib import Path
+
 from django.conf import settings
 
 ROOT_DIR = Path(__file__).parent.parent
 PG_USER = os.environ.get("PG_USER", "postgres")
+PG_HOST = os.environ.get("PG_HOST", "localhost")
+PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 
 
 def pytest_configure():
     settings.configure(
         DATABASES={
             "default": {
-                "HOST": "localhost",
-                "PORT": 5432,
+                "HOST": PG_HOST,
+                "PORT": PG_PORT,
                 "NAME": "test",
                 "USER": PG_USER,
                 "ENGINE": "django.db.backends.postgresql_psycopg2",
             },
             "other": {
-                "HOST": "localhost",
-                "PORT": 5432,
+                "HOST": PG_HOST,
+                "PORT": PG_PORT,
                 "NAME": "test_alternative",
                 "USER": PG_USER,
                 "ENGINE": "django.db.backends.postgresql_psycopg2",
             },
             "sqlite": {"NAME": "sqlite", "ENGINE": "django.db.backends.sqlite3"},
             "secondary": {
-                "HOST": "localhost",
-                "PORT": 5432,
+                "HOST": PG_HOST,
+                "PORT": PG_PORT,
                 "NAME": "test_secondary",
                 "USER": PG_USER,
                 "ENGINE": "django.db.backends.postgresql_psycopg2",

@@ -1,174 +1,183 @@
 #!/usr/bin/env python
+"""Django managers and querysets that add COPY support."""
 
 import logging
 import typing
 
-from django.db import connection, models
-from django.db.models.fields import Field
-from django.db.transaction import TransactionManagementError
+from django.db import DatabaseError, connection, models
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
+from django.db.transaction import TransactionManagementError
 
 from .copy_from import CopyMapping
 from .copy_to import CopyToQuery
 
+if typing.TYPE_CHECKING:
+    from django.db.models.fields import Field
+
 logger = logging.getLogger(__name__)
 
 
-class ConstraintQuerySet(models.QuerySet):
-    """
-    Utilities for temporarily dropping and restoring constraints and indexes.
-    """
+class ToggleableField(typing.Protocol):
+    """A model field whose constraint and index flags can be switched."""
+
+    db_constraint: bool
+    db_index: bool
+
+
+class ConstraintQuerySet(models.QuerySet[models.Model]):
+    """Utilities for temporarily dropping and restoring constraints and indexes."""
 
     @property
-    def constrained_fields(self) -> typing.List[Field]:
-        """
-        Returns list of model's fields with db_constraint set to True.
+    def constrained_fields(self) -> list["Field[object, object]"]:
+        """Return the model's fields with db_constraint set to True.
+
+        Returns:
+            The list of constrained fields.
         """
         return [
-            f
-            for f in self.model._meta.fields
-            if hasattr(f, "db_constraint") and f.db_constraint
+            f for f in self.model._meta.fields if getattr(f, "db_constraint", False)
         ]
 
     @property
-    def indexed_fields(self) -> typing.List[Field]:
+    def indexed_fields(self) -> list["Field[object, object]"]:
+        """Return the model's fields with db_index set to True.
+
+        Returns:
+            The list of indexed fields.
         """
-        Returns list of model's fields with db_index set to True.
-        """
-        return [f for f in self.model._meta.fields if f.db_index]
+        return [f for f in self.model._meta.fields if getattr(f, "db_index", False)]
 
     def edit_schema(
         self,
         schema_editor: BaseDatabaseSchemaEditor,
         method_name: str,
-        args: typing.Tuple,
+        args: tuple[object, ...],
     ) -> None:
-        """
-        Edits the schema without throwing errors.
+        """Edit the schema without throwing errors.
 
         This allows for the add and drop methods to be run frequently and without fear.
+
+        Args:
+            schema_editor: The schema editor to call.
+            method_name: The name of the schema editor method to run.
+            args: The positional arguments to pass to that method.
         """
         try:
             getattr(schema_editor, method_name)(*args)
-        except Exception:
-            logger.debug(f"Edit of {schema_editor}.{method_name} failed. Skipped")
-            pass
+        except (DatabaseError, NotImplementedError, ValueError):
+            logger.debug("Edit of %s.%s failed. Skipped", schema_editor, method_name)
 
     def drop_constraints(self) -> None:
-        """
-        Drop constraints on the model and its fields.
-        """
-        logger.debug(f"Dropping constraints from {self.model.__name__}")
+        """Drop constraints on the model and its fields."""
+        logger.debug("Dropping constraints from %s", self.model.__name__)
         with connection.schema_editor() as schema_editor:
             # Remove any "unique_together" constraints
             # NOTE: "unique_together" may be deprecated in the future
             if getattr(self.model._meta, "unique_together", False):
                 logger.debug(
-                    "Dropping unique_together of {}".format(
-                        self.model._meta.unique_together
-                    )
+                    "Dropping unique_together of %s", self.model._meta.unique_together
                 )
                 args = (self.model, self.model._meta.unique_together, ())
                 self.edit_schema(schema_editor, "alter_unique_together", args)
 
             # Remove any field constraints
             for field in self.constrained_fields:
-                logger.debug(f"Dropping constraints from {field}")
-                field_copy = field.__copy__()
+                logger.debug("Dropping constraints from %s", field)
+                field_copy = typing.cast("ToggleableField", field.__copy__())
                 field_copy.db_constraint = False
                 args = (self.model, field, field_copy)
                 self.edit_schema(schema_editor, "alter_field", args)
 
     def drop_indexes(self) -> None:
-        """
-        Drop indexes on the model and its fields.
-        """
-        logger.debug(f"Dropping indexes from {self.model.__name__}")
+        """Drop indexes on the model and its fields."""
+        logger.debug("Dropping indexes from %s", self.model.__name__)
         with connection.schema_editor() as schema_editor:
-            if getattr(self.model._meta, "index_together", False):
+            index_together = getattr(self.model._meta, "index_together", False)
+            if index_together:
                 # Remove any "index_together" constraints
                 # NOTE: "index_together has been removed from Django 5.1
-                logger.debug(
-                    f"Dropping index_together of {self.model._meta.index_together}"
-                )
-                args = (self.model, self.model._meta.index_together, ())
+                logger.debug("Dropping index_together of %s", index_together)
+                args = (self.model, index_together, ())
                 self.edit_schema(schema_editor, "alter_index_together", args)
 
             # Remove any field indexes
             for field in self.indexed_fields:
-                logger.debug(f"Dropping index from {field}")
-                field_copy = field.__copy__()
+                logger.debug("Dropping index from %s", field)
+                field_copy = typing.cast("ToggleableField", field.__copy__())
                 field_copy.db_index = False
                 args = (self.model, field, field_copy)
                 self.edit_schema(schema_editor, "alter_field", args)
 
     def restore_constraints(self) -> None:
-        """
-        Restore constraints on the model and its fields.
-        """
-        logger.debug(f"Adding constraints to {self.model.__name__}")
+        """Restore constraints on the model and its fields."""
+        logger.debug("Adding constraints to %s", self.model.__name__)
         with connection.schema_editor() as schema_editor:
             # Add any "unique_together" contraints from the database
             # NOTE: "unique_together" may be deprecated in the future
             if getattr(self.model._meta, "unique_together", False):
                 logger.debug(
-                    "Adding unique_together of {}".format(
-                        self.model._meta.unique_together
-                    )
+                    "Adding unique_together of %s", self.model._meta.unique_together
                 )
                 args = (self.model, (), self.model._meta.unique_together)
                 self.edit_schema(schema_editor, "alter_unique_together", args)
 
             # Add any constraints to the fields
             for field in self.constrained_fields:
-                logger.debug(f"Adding constraints to {field}")
-                field_copy = field.__copy__()
+                logger.debug("Adding constraints to %s", field)
+                field_copy = typing.cast("ToggleableField", field.__copy__())
                 field_copy.db_constraint = False
                 args = (self.model, field_copy, field)
                 self.edit_schema(schema_editor, "alter_field", args)
 
     def restore_indexes(self) -> None:
-        """
-        Restore indexes on the model and its fields.
-        """
-        logger.debug(f"Adding indexes to {self.model.__name__}")
+        """Restore indexes on the model and its fields."""
+        logger.debug("Adding indexes to %s", self.model.__name__)
         with connection.schema_editor() as schema_editor:
-            if getattr(self.model._meta, "index_together", False):
+            index_together = getattr(self.model._meta, "index_together", False)
+            if index_together:
                 # Add any "index_together" contraints to the database.
                 # NOTE: "index_together has been removed from Django 5.1
-                logger.debug(
-                    "Restoring index_together of {}".format(
-                        self.model._meta.index_together
-                    )
-                )
-                args = (self.model, (), self.model._meta.index_together)
+                logger.debug("Restoring index_together of %s", index_together)
+                args = (self.model, (), index_together)
                 self.edit_schema(schema_editor, "alter_index_together", args)
 
             # Add any indexes to the fields
             for field in self.indexed_fields:
-                logger.debug(f"Restoring index to {field}")
-                field_copy = field.__copy__()
+                logger.debug("Restoring index to %s", field)
+                field_copy = typing.cast("ToggleableField", field.__copy__())
                 field_copy.db_index = False
                 args = (self.model, field_copy, field)
                 self.edit_schema(schema_editor, "alter_field", args)
 
 
 class CopyQuerySet(ConstraintQuerySet):
-    """
-    Subclass of QuerySet that adds from_csv and to_csv methods.
-    """
+    """Subclass of QuerySet that adds from_csv and to_csv methods."""
 
     def from_csv(
         self,
-        csv_path: typing.Union[str, typing.BinaryIO, typing.TextIO],
-        mapping: typing.Optional[typing.Dict[str, str]] = None,
+        csv_path: str | typing.BinaryIO | typing.TextIO,
+        mapping: dict[str, str] | None = None,
         drop_constraints: bool = True,
         drop_indexes: bool = True,
         silent: bool = True,
-        **kwargs: typing.Any,
+        **kwargs: object,
     ) -> int:
-        """
-        Copy CSV file from the provided path to the current model using the provided mapping.
+        """Copy CSV file from the provided path to the current model.
+
+        Args:
+            csv_path: A path to a CSV file or an open file object.
+            mapping: A dictionary of model field names to CSV header names.
+            drop_constraints: Whether to drop constraints during the load.
+            drop_indexes: Whether to drop indexes during the load.
+            silent: Whether to suppress status messages.
+            **kwargs: Extra options passed to `CopyMapping`.
+
+        Returns:
+            The number of rows inserted.
+
+        Raises:
+            TransactionManagementError: If constraints or indexes would be
+                dropped inside a transaction block.
         """
         # Dropping constraints or indices will fail with an opaque error for all but
         # very trivial databases which wouldn't benefit from this optimization anyway.
@@ -176,7 +185,7 @@ class CopyQuerySet(ConstraintQuerySet):
         if drop_constraints or drop_indexes:
             try:
                 connection.validate_no_atomic_block()
-            except TransactionManagementError:
+            except TransactionManagementError as err:
                 raise TransactionManagementError(
                     "You are attempting to drop constraints or "
                     "indexes inside a transaction block, which is "
@@ -184,13 +193,18 @@ class CopyQuerySet(ConstraintQuerySet):
                     "wouldn't gain any significant benefit from it "
                     "anyway.  Either remove the transaction block, or set "
                     "drop_constraints=False and drop_indexes=False."
-                )
+                ) from err
 
         # Create a mapping dictionary if none was provided
         mapping_dict = mapping if mapping is not None else {}
 
         # Create the CopyMapping object
-        copy_mapping = CopyMapping(self.model, csv_path, mapping_dict, **kwargs)
+        copy_mapping = CopyMapping(
+            self.model,
+            csv_path,
+            mapping_dict,
+            **typing.cast("dict[str, typing.Any]", kwargs),
+        )
 
         if drop_constraints:
             self.drop_constraints()
@@ -208,25 +222,29 @@ class CopyQuerySet(ConstraintQuerySet):
 
     def to_csv(
         self,
-        csv_path: typing.Optional[typing.Union[str, typing.BinaryIO]] = None,
+        csv_path: str | typing.BinaryIO | None = None,
         *fields: str,
-        **kwargs: typing.Any,
-    ) -> typing.Optional[bytes]:
+        **kwargs: object,
+    ) -> bytes | None:
+        """Copy current QuerySet to CSV at provided path or file-like object.
+
+        Args:
+            csv_path: A path or file-like object to write to. If None, the
+                CSV is returned as bytes.
+            *fields: The names of the fields to include, in order.
+            **kwargs: COPY options such as delimiter, header, null, quote,
+                force_quote, encoding and escape.
+
+        Returns:
+            The CSV as bytes if no csv_path was given, otherwise None.
         """
-        Copy current QuerySet to CSV at provided path or file-like object.
-        """
-        try:
-            # For Django 2.0 forward
-            query = self.query.chain(CopyToQuery)
-        except AttributeError:
-            # For Django 1.11 backward
-            query = self.query.clone(CopyToQuery)
+        query = typing.cast("CopyToQuery", self.query.chain(CopyToQuery))
 
         # Get fields
         query.copy_to_fields = fields
 
         # Delimiter
-        query.copy_to_delimiter = "DELIMITER '{}'".format(kwargs.get("delimiter", ","))
+        query.copy_to_delimiter = f"DELIMITER '{kwargs.get('delimiter', ',')}'"
 
         # Header
         with_header = kwargs.get("header", True)
@@ -245,9 +263,8 @@ class CopyQuerySet(ConstraintQuerySet):
         if force_quote:
             # If it's a list of fields, pass them in with commas
             if isinstance(force_quote, list):
-                query.copy_to_force_quote = "FORCE QUOTE {}".format(
-                    ", ".join(column for column in force_quote)
-                )
+                columns = ", ".join(column for column in force_quote)
+                query.copy_to_force_quote = f"FORCE QUOTE {columns}"
             # If it's True or a * force quote everything
             elif force_quote is True or force_quote == "*":
                 query.copy_to_force_quote = "FORCE QUOTE *"

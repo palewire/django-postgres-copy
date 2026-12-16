@@ -1,2 +1,15 @@
+include .editorconfig
+include .gitattributes
+include .gitignore
+include .pre-commit-config.yaml
+include .python-version
+include CLAUDE.md
+include CODE_OF_CONDUCT.md
 include LICENSE
+include Makefile
 include README.md
+include uv.lock
+recursive-include docs *.rst *.py Makefile
+recursive-include scripts *.py *.json
+recursive-include tests *.py *.csv
+recursive-include .github *

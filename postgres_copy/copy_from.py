@@ -1,11 +1,9 @@
 #!/usr/bin/env python
-"""
-Handlers for working with PostgreSQL's COPY command.
-"""
+"""Handlers for working with PostgreSQL's COPY command."""
 
 import csv
 import logging
-import os
+import pathlib
 import sys
 import typing
 from collections import OrderedDict
@@ -14,50 +12,81 @@ from io import TextIOWrapper
 from django.contrib.humanize.templatetags.humanize import intcomma
 from django.core.exceptions import FieldDoesNotExist
 from django.db import NotSupportedError, connections, router
-from django.db.models import Field, Model
 from django.db.backends.utils import CursorWrapper
+from django.db.models import Field, Model
 
-from .psycopg_compat import copy_from
+from .psycopg_compat import CursorProtocol, copy_from
 
 logger = logging.getLogger(__name__)
 
 
+class TemplatedField(typing.Protocol):
+    """A model field that carries a `copy_template` string."""
+
+    copy_template: str
+
+
 class CopyMapping:
-    """
-    Maps comma-delimited file to Django model and loads it into PostgreSQL database using COPY command.
-    """
+    """Maps comma-delimited file to Django model and loads it into PostgreSQL database using COPY command."""
 
     def __init__(
         self,
-        model: typing.Type[Model],
-        csv_path_or_obj: typing.Union[str, typing.BinaryIO, typing.TextIO],
-        mapping: typing.Dict[str, str],
-        using: typing.Optional[str] = None,
+        model: type[Model],
+        csv_path_or_obj: str | typing.BinaryIO | typing.TextIO,
+        mapping: dict[str, str],
+        using: str | None = None,
         delimiter: str = ",",
-        quote_character: typing.Optional[str] = None,
-        null: typing.Optional[str] = None,
-        force_not_null: typing.Optional[typing.List[str]] = None,
-        force_null: typing.Optional[typing.List[str]] = None,
-        encoding: typing.Optional[str] = None,
+        quote_character: str | None = None,
+        null: str | None = None,
+        force_not_null: list[str] | None = None,
+        force_null: list[str] | None = None,
+        encoding: str | None = None,
         ignore_conflicts: bool = False,
-        static_mapping: typing.Optional[typing.Dict[str, str]] = None,
-        temp_table_name: typing.Optional[str] = None,
+        static_mapping: dict[str, str] | None = None,
+        temp_table_name: str | None = None,
     ) -> None:
+        """Set up the mapping, open the CSV and validate everything.
+
+        Args:
+            model: The Django model to load the data into.
+            csv_path_or_obj: A path to a CSV file or an open file object.
+            mapping: A dictionary of model field names to CSV header names.
+            using: The name of the database to load into. Defaults to the
+                router's choice for writes.
+            delimiter: The character separating the CSV fields.
+            quote_character: The character used to quote CSV fields.
+            null: The string that represents null in the CSV.
+            force_not_null: Columns where empty values are not treated as null.
+            force_null: Columns where quoted empty values are treated as null.
+            encoding: The encoding of the CSV file.
+            ignore_conflicts: Whether to skip rows that conflict on insert.
+            static_mapping: A dictionary of model field names to fixed values.
+            temp_table_name: The name of the temporary table to COPY into.
+
+        Raises:
+            ValueError: If the CSV path does not exist or the mapping is invalid.
+            TypeError: If the database is not PostgreSQL.
+            NotSupportedError: If ignore_conflicts is not supported by the database.
+        """
         # Set the required arguments
         self.model = model
         self.csv_path_or_obj = csv_path_or_obj
 
         # If the CSV is not a file object already ...
+        self.csv_file: typing.TextIO | typing.BinaryIO
         if hasattr(csv_path_or_obj, "read"):
-            self.csv_file = csv_path_or_obj
+            self.csv_file = typing.cast(
+                "typing.TextIO | typing.BinaryIO", csv_path_or_obj
+            )
         else:
             # We know it's a string path at this point
-            csv_path = csv_path_or_obj
+            csv_path = typing.cast("str", csv_path_or_obj)
             # ... verify the path exists ...
-            if not os.path.exists(csv_path):
+            if not pathlib.Path(csv_path).exists():
                 raise ValueError("CSV path does not exist")
             # ... then open it up.
-            self.csv_file = open(csv_path)
+            # The file stays open until copy() closes it.
+            self.csv_file = self._open_csv(csv_path)
 
         # Hook in the other optional settings
         self.quote_character = quote_character
@@ -102,27 +131,41 @@ class CopyMapping:
         self.validate_mapping()
 
         # Configure the name of our temporary table to COPY into
-        self.temp_table_name = temp_table_name or "temp_%s" % self.model._meta.db_table
+        self.temp_table_name = temp_table_name or f"temp_{self.model._meta.db_table}"
+
+    @staticmethod
+    def _open_csv(csv_path: str) -> typing.TextIO:
+        """Open a CSV file and hand it back without closing it.
+
+        The caller owns the file. `copy()` closes it once the data is loaded.
+
+        Args:
+            csv_path: The path to the CSV file.
+
+        Returns:
+            The open text file.
+        """
+        return pathlib.Path(csv_path).open()
 
     def save(self, silent: bool = False, stream: typing.TextIO = sys.stdout) -> int:
-        """
-        Saves the contents of the CSV file to the database.
+        """Save the contents of the CSV file to the database.
 
-        Override this method and use 'self.create(cursor)`,
+        Override this method and use `self.create(cursor)`,
         `self.copy(cursor)`, `self.insert(cursor)`, and `self.drop(cursor)`
         if you need functionality other than the default create/copy/insert/drop
         workflow.
 
-         silent:
-           By default, non-fatal error notifications are printed to stdout,
-           but this keyword may be set to disable these notifications.
+        Args:
+            silent: By default, non-fatal error notifications are printed to
+                stdout, but this may be set to disable these notifications.
+            stream: Status information will be written to this file handle.
+                Defaults to `sys.stdout`, but any object with a `write` method
+                is supported.
 
-         stream:
-           Status information will be written to this file handle. Defaults to
-           using `sys.stdout`, but any object with a `write` method is
-           supported.
+        Returns:
+            The number of rows inserted.
         """
-        logger.debug(f"Loading CSV to {self.model.__name__}")
+        logger.debug("Loading CSV to %s", self.model.__name__)
         if not silent:
             stream.write(f"Loading CSV to {self.model.__name__}\n")
 
@@ -139,31 +182,50 @@ class CopyMapping:
         return insert_count
 
     def is_postgresql_9_5(self) -> bool:
-        pg_version = getattr(self.conn, "pg_version", 0)
-        return pg_version >= 90500
+        """Check whether the database is PostgreSQL 9.5 or newer.
 
-    def get_field(self, name: str) -> typing.Optional[Field]:
+        Returns:
+            True if the server version supports ON CONFLICT.
         """
-        Returns any fields on the database model matching the provided name.
+        pg_version = getattr(self.conn, "pg_version", 0)
+        return bool(pg_version >= 90500)
+
+    def get_field(self, name: str) -> Field | None:
+        """Return the field on the database model matching the provided name.
+
+        Args:
+            name: The name of the model field.
+
+        Returns:
+            The matching field, or None if there is no such field.
         """
         try:
-            return self.model._meta.get_field(name)
+            field = self.model._meta.get_field(name)
         except FieldDoesNotExist:
             return None
+        return field if isinstance(field, Field) else None
 
-    def get_mapping(self, mapping: typing.Dict[str, str]) -> typing.Dict[str, str]:
-        """
-        Returns a generated mapping based on the CSV header
+    def get_mapping(self, mapping: dict[str, str]) -> dict[str, str]:
+        """Return a generated mapping based on the CSV header.
+
+        Args:
+            mapping: The user-provided mapping. If empty, the CSV headers are
+                mapped to fields of the same name.
+
+        Returns:
+            A dictionary of model field names to CSV header names.
         """
         if mapping:
             return OrderedDict(mapping)
         return {name: name for name in self.headers}
 
-    def get_headers(self) -> typing.List[str]:
+    def get_headers(self) -> list[str]:
+        """Return the column headers from the csv as a list.
+
+        Returns:
+            The header names.
         """
-        Returns the column headers from the csv as a list.
-        """
-        logger.debug(f"Retrieving headers from {self.csv_file}")
+        logger.debug("Retrieving headers from %s", self.csv_file)
 
         # Check if it's a text or binary file
         is_binary = hasattr(self.csv_file, "mode") and "b" in getattr(
@@ -174,7 +236,7 @@ class CopyMapping:
             # For binary files, we need to wrap it in a TextIOWrapper
             encoding = self.encoding or "utf-8"
             text_file = TextIOWrapper(
-                typing.cast(typing.BinaryIO, self.csv_file), encoding=encoding
+                typing.cast("typing.BinaryIO", self.csv_file), encoding=encoding
             )
             csv_reader = csv.reader(text_file, delimiter=self.delimiter)
             headers = next(csv_reader)
@@ -185,7 +247,7 @@ class CopyMapping:
             try:
                 # Try to read directly
                 csv_reader = csv.reader(
-                    typing.cast(typing.Iterable[str], self.csv_file),
+                    typing.cast("typing.Iterable[str]", self.csv_file),
                     delimiter=self.delimiter,
                 )
                 headers = next(csv_reader)
@@ -195,7 +257,7 @@ class CopyMapping:
                     self.csv_file.seek(0)
                 encoding = self.encoding or "utf-8"
                 text_file = TextIOWrapper(
-                    typing.cast(typing.BinaryIO, self.csv_file), encoding=encoding
+                    typing.cast("typing.BinaryIO", self.csv_file), encoding=encoding
                 )
                 csv_reader = csv.reader(text_file, delimiter=self.delimiter)
                 headers = next(csv_reader)
@@ -208,10 +270,11 @@ class CopyMapping:
         return headers
 
     def validate_mapping(self) -> None:
-        """
-        Verify that the mapping provided by the user is acceptable.
+        """Verify that the mapping provided by the user is acceptable.
 
-        Raises errors if something goes wrong. Returns nothing if everything is kosher.
+        Raises:
+            ValueError: If a header or static field is missing.
+            FieldDoesNotExist: If a mapped model field is missing.
         """
         # Make sure all of the CSV headers in the mapping actually exist
         for map_header in self.mapping.values():
@@ -219,12 +282,12 @@ class CopyMapping:
                 raise ValueError(f"Header '{map_header}' not found in CSV file")
 
         # Make sure all the model fields in the mapping actually exist
-        for map_field in self.mapping.keys():
+        for map_field in self.mapping:
             if not self.get_field(map_field):
                 raise FieldDoesNotExist(f"Model does not include {map_field} field")
 
         # Make sure any static mapping columns exist
-        for static_field in self.static_mapping.keys():
+        for static_field in self.static_mapping:
             if not self.get_field(static_field):
                 raise ValueError(f"Model does not include {static_field} field")
 
@@ -233,19 +296,19 @@ class CopyMapping:
     #
 
     def prep_create(self) -> str:
-        """
-        Creates a CREATE statement that makes a new temporary table.
+        """Create a CREATE statement that makes a new temporary table.
 
-        Returns SQL that can be run.
+        Returns:
+            SQL that can be run.
         """
         sql = """CREATE TEMPORARY TABLE "%(table_name)s" (%(field_list)s);"""
-        options = dict(table_name=self.temp_table_name)
+        options = {"table_name": self.temp_table_name}
         field_list = []
 
         # Loop through all the fields and CSV headers together
         for header in self.headers:
             # Format the SQL create statement
-            string = '"%s" text' % header
+            string = f'"{header}" text'
 
             # Add the string to the list
             field_list.append(string)
@@ -257,12 +320,12 @@ class CopyMapping:
         return sql % options
 
     def create(self, cursor: CursorWrapper) -> None:
-        """
-        Generate and run create sql for the temp table.
+        """Generate and run create sql for the temp table.
+
         Runs a DROP on same prior to CREATE to avoid collisions.
 
-        cursor:
-          A cursor object on the db
+        Args:
+            cursor: A cursor object on the db.
         """
         logger.debug("Running CREATE command")
         self.drop(cursor)
@@ -275,10 +338,10 @@ class CopyMapping:
     #
 
     def prep_copy(self) -> str:
-        """
-        Creates a COPY statement that loads the CSV into a temporary table.
+        """Create a COPY statement that loads the CSV into a temporary table.
 
-        Returns SQL that can be run.
+        Returns:
+            SQL that can be run.
         """
         sql = """
             COPY "%(db_table)s" (%(header_list)s)
@@ -297,29 +360,30 @@ class CopyMapping:
         if self.null is not None:
             options["extra_options"] += f" NULL '{self.null}'"
         if self.force_not_null is not None:
-            options["extra_options"] += " FORCE NOT NULL {}".format(
-                ",".join(f'"{s}"' for s in self.force_not_null)
-            )
+            force_not_null = ",".join(f'"{s}"' for s in self.force_not_null)
+            options["extra_options"] += f" FORCE NOT NULL {force_not_null}"
         if self.force_null is not None:
-            options["extra_options"] += " FORCE NULL {}".format(
-                ",".join('"%s"' % s for s in self.force_null)
-            )
+            force_null = ",".join(f'"{s}"' for s in self.force_null)
+            options["extra_options"] += f" FORCE NULL {force_null}"
         if self.encoding:
             options["extra_options"] += f" ENCODING '{self.encoding}'"
         return sql % options
 
     def pre_copy(self, cursor: CursorWrapper) -> None:
-        pass
+        """Run before the COPY. An empty hook that subclasses may override.
+
+        Args:
+            cursor: A cursor object on the db.
+        """
 
     def copy(self, cursor: CursorWrapper) -> None:
-        """
-        Generate and run the COPY command to copy data from csv to temp table.
+        """Generate and run the COPY command to copy data from csv to temp table.
 
         Calls `self.pre_copy(cursor)` and `self.post_copy(cursor)` respectively
-        before and after running copy
+        before and after running copy.
 
-        cursor:
-          A cursor object on the db
+        Args:
+            cursor: A cursor object on the db.
         """
         # Run pre-copy hook
         self.pre_copy(cursor)
@@ -328,9 +392,9 @@ class CopyMapping:
         copy_sql = self.prep_copy()
         logger.debug(copy_sql)
         copy_from(
-            cursor,
+            typing.cast("CursorProtocol", cursor),
             copy_sql,
-            typing.cast(typing.Union[typing.TextIO, typing.BinaryIO], self.csv_file),
+            self.csv_file,
         )
 
         # At this point all data has been loaded to the temp table
@@ -341,54 +405,60 @@ class CopyMapping:
         self.post_copy(cursor)
 
     def post_copy(self, cursor: CursorWrapper) -> None:
-        pass
+        """Run after the COPY. An empty hook that subclasses may override.
+
+        Args:
+            cursor: A cursor object on the db.
+        """
 
     #
     # INSERT commands
     #
 
     def insert_suffix(self) -> str:
-        """
-        Preps the suffix to the insert query.
+        """Prepare the suffix to the insert query.
+
+        Returns:
+            The SQL suffix.
         """
         if self.ignore_conflicts:
             return """
                 ON CONFLICT DO NOTHING;
             """
-        else:
-            return ";"
+        return ";"
 
     def prep_insert(self) -> str:
-        """
-        Creates a INSERT statement that reorders and cleans up
-        the fields from the temporary table for insertion into the
-        Django model.
+        """Create an INSERT statement for the temporary table's data.
 
-        Returns SQL that can be run.
+        It reorders and cleans up the fields from the temporary table for
+        insertion into the Django model.
+
+        Returns:
+            SQL that can be run.
         """
         sql = """
             INSERT INTO "%(model_table)s" (%(model_fields)s) (
             SELECT %(temp_fields)s
             FROM "%(temp_table)s")%(insert_suffix)s
         """
-        options = dict(
-            model_table=self.model._meta.db_table,
-            temp_table=self.temp_table_name,
-            insert_suffix=self.insert_suffix(),
-        )
+        options = {
+            "model_table": self.model._meta.db_table,
+            "temp_table": self.temp_table_name,
+            "insert_suffix": self.insert_suffix(),
+        }
 
         #
         # The model fields to be inserted into
         #
 
         model_fields = []
-        for field_name in self.mapping.keys():
+        for field_name in self.mapping:
             field = self.get_field(field_name)
             if field is not None:
-                model_fields.append('"%s"' % field.get_attname_column()[1])
+                model_fields.append(f'"{field.get_attname_column()[1]}"')
 
-        for k in self.static_mapping.keys():
-            model_fields.append('"%s"' % k)
+        for k in self.static_mapping:
+            model_fields.append(f'"{k}"')
 
         options["model_fields"] = ", ".join(model_fields)
 
@@ -400,6 +470,7 @@ class CopyMapping:
         for field_name, header in self.mapping.items():
             # Pull the field object from the model
             field = self.get_field(field_name)
+            string = ""
             if field is not None:
                 field_type = field.db_type(self.conn)
                 if field_type in ["serial", "bigserial"]:
@@ -410,20 +481,22 @@ class CopyMapping:
 
                 # Apply a datatype template override, if it exists
                 if hasattr(field, "copy_template"):
-                    string = field.copy_template % dict(name=header)
+                    string = typing.cast("TemplatedField", field).copy_template % {
+                        "name": header
+                    }
 
                 # Apply a field specific template override, if it exists
-                template_method = "copy_%s_template" % field.name
+                template_method = f"copy_{field.name}_template"
                 if hasattr(self.model, template_method):
                     template = getattr(self.model(), template_method)()
-                    string = template % dict(name=header)
+                    string = template % {"name": header}
 
             # Add field to list
             temp_fields.append(string)
 
         # Tack on static fields
         for v in self.static_mapping.values():
-            temp_fields.append("'%s'" % v)
+            temp_fields.append(f"'{v}'")
 
         # Join it all together
         options["temp_fields"] = ", ".join(temp_fields)
@@ -432,20 +505,23 @@ class CopyMapping:
         return sql % options
 
     def pre_insert(self, cursor: CursorWrapper) -> None:
-        pass
+        """Run before the INSERT. An empty hook that subclasses may override.
+
+        Args:
+            cursor: A cursor object on the db.
+        """
 
     def insert(self, cursor: CursorWrapper) -> int:
-        """
-        Generate and run the INSERT command to move data from the temp table
-        to the concrete table.
+        """Generate and run the INSERT command to move data to the concrete table.
 
-        Calls `self.pre_copy(cursor)` and `self.post_copy(cursor)` respectively
-        before and after running copy
+        Calls `self.pre_insert(cursor)` and `self.post_insert(cursor)`
+        respectively before and after running the insert.
 
-        returns: the count of rows inserted
+        Args:
+            cursor: A cursor object on the db.
 
-        cursor:
-          A cursor object on the db
+        Returns:
+            The count of rows inserted.
         """
         # Pre-insert hook
         self.pre_insert(cursor)
@@ -455,7 +531,7 @@ class CopyMapping:
         logger.debug(insert_sql)
         cursor.execute(insert_sql)
         insert_count = cursor.rowcount
-        logger.debug(f"{insert_count} rows inserted")
+        logger.debug("%s rows inserted", insert_count)
 
         # Post-insert hook
         self.post_insert(cursor)
@@ -464,26 +540,29 @@ class CopyMapping:
         return insert_count if isinstance(insert_count, int) else 0
 
     def post_insert(self, cursor: CursorWrapper) -> None:
-        pass
+        """Run after the INSERT. An empty hook that subclasses may override.
+
+        Args:
+            cursor: A cursor object on the db.
+        """
 
     #
     # DROP commands
     #
 
     def prep_drop(self) -> str:
-        """
-        Creates a DROP statement that gets rid of the temporary table.
+        """Create a DROP statement that gets rid of the temporary table.
 
-        Return SQL that can be run.
+        Returns:
+            SQL that can be run.
         """
-        return 'DROP TABLE IF EXISTS "%s";' % self.temp_table_name
+        return f'DROP TABLE IF EXISTS "{self.temp_table_name}";'
 
     def drop(self, cursor: CursorWrapper) -> None:
-        """
-        Generate and run the DROP command for the temp table.
+        """Generate and run the DROP command for the temp table.
 
-        cursor:
-          A cursor object on the db
+        Args:
+            cursor: A cursor object on the db.
         """
         logger.debug("Running DROP command")
         drop_sql = self.prep_drop()

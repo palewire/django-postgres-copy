@@ -1,125 +1,163 @@
-name: Testing and distribution
+name: Continuous deployment
+
+permissions:
+  contents: read
+
 on:
   push:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  lint-python:
-    name: Lint Python code
+  check:
+    name: Check project
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Check with Ruff
-        uses: astral-sh/ruff-action@v3
+        uses: actions/checkout@v7
         with:
-          args: 'check --exit-zero --verbose'
+          persist-credentials: false
 
-      - name: Format with Ruff
-        uses: astral-sh/ruff-action@v3
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v10.4.0
         with:
-          args: 'format --check --verbose'
+          # Exact uv version. Bump by hand; Dependabot does not track it.
+          version: "0.13.8"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Install Python dependencies
+        run: make install-dev
+
+      - name: Run static checks
+        run: make check
+
+      - name: Prune uv cache
+        run: uv cache prune --ci
 
   test-python:
-    name: "Test Python"
+    name: Test Python ${{ matrix.python }}, Django ${{ matrix.django }}, ${{ matrix.driver }}
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:latest
+        image: postgres:18
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: postgres
         ports:
           - 5432:5432
-        # needed because the postgres container does not provide a healthcheck
-        options: --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 5
+        # The postgres container does not provide a healthcheck on its own.
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     strategy:
+      fail-fast: false
       matrix:
-        python: ['3.9', '3.10', '3.11', '3.12', '3.13']
-        django: ['4.2', '5.1', '5.2']
-        psycopg: ['psycopg2', 'psycopg']
+        python: ["3.11", "3.12", "3.13", "3.14"]
+        django: ["5.2", "6.0", "6.1"]
+        driver: ["psycopg", "psycopg2"]
         exclude:
-        - python: '3.9'
-          django: '5.1'
-        - python: '3.9'
-          django: '5.2'
+          - python: "3.11"
+            django: "6.0"
+          - python: "3.11"
+            django: "6.1"
+    env:
+      PGPASSWORD: postgres
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - id: install-uv
         name: Install uv
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v10.4.0
         with:
-          version: "latest"
+          # Exact uv version. Bump by hand; Dependabot does not track it.
+          version: "0.13.8"
           enable-cache: true
-          cache-dependency-glob: '**/pyproject.toml'
+          cache-dependency-glob: "uv.lock"
 
       - id: install-python
         name: Install Python
         run: uv python install ${{ matrix.python }}
 
-      - name: Install Python dependencies
-        run: |
-          uv sync --extra dev --python ${{ matrix.python }}
-          uv pip install ${{ matrix.psycopg }} django==${{ matrix.django }}
+      - id: install-python-dependencies
+        name: Install Python dependencies
+        run: make install-test UV_PYTHON=${{ matrix.python }} DRIVER=${{ matrix.driver }}
 
-      - name: Test
-        run: uv run pytest tests --reuse-db --nomigrations
-        env:
-          PGPASSWORD: postgres
+      - id: tests
+        name: Run tests
+        run: make test UV_PYTHON=${{ matrix.python }} DJANGO="Django~=${{ matrix.django }}.0"
 
-  test-build:
-    name: Build Python package
+      - name: Verify package distribution
+        if: matrix.python == '3.13' && matrix.django == '5.2' && matrix.driver == 'psycopg'
+        run: make package-verify UV_PYTHON=${{ matrix.python }}
+
+      - name: Prune uv cache
+        run: uv cache prune --ci
+
+  build:
+    name: Build release candidate
     runs-on: ubuntu-latest
-    needs: [test-python,lint-python]
+    needs: [check, test-python]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - id: install-uv
         name: Install uv
-        uses: astral-sh/setup-uv@v6
+        uses: astral-sh/setup-uv@v10.4.0
         with:
-          version: "latest"
+          # Exact uv version. Bump by hand; Dependabot does not track it.
+          version: "0.13.8"
           enable-cache: true
-          cache-dependency-glob: '**/pyproject.toml'
-
-      - id: install-python
-        name: Install Python
-        run: uv python install 3.13
+          cache-dependency-glob: "uv.lock"
 
       - id: build
         name: Build releases
-        run: uv build --sdist --wheel
-        shell: bash
+        run: make build
+
+      - name: Prune uv cache
+        run: uv cache prune --ci
 
       - id: save
         name: Save artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-candidate
           path: ./dist
           if-no-files-found: error
 
-  tag-release:
-    name: Tagged PyPI release
+  release:
+    name: PyPI release
     runs-on: ubuntu-latest
-    needs: [test-build]
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags')
+    needs: [build]
+    if: >-
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags')
+    permissions:
+      id-token: write
     steps:
-      - name: Fetch artifact
-        uses: actions/download-artifact@v4
+      - id: fetch
+        name: Fetch artifact
+        uses: actions/download-artifact@v8
         with:
           name: release-candidate
           path: ./dist
 
-      - name: Publish release
+      - id: publish
+        name: Publish release
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          user: __token__
-          password: ${{ secrets.PYPI_API_TOKEN }}
           verbose: true
+          verify-metadata: false
