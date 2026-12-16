@@ -1,4 +1,3 @@
-#!/usr/bin/env python
 """Django managers and querysets that add COPY support."""
 
 import logging
@@ -112,7 +111,7 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
         """Restore constraints on the model and its fields."""
         logger.debug("Adding constraints to %s", self.model.__name__)
         with connection.schema_editor() as schema_editor:
-            # Add any "unique_together" contraints from the database
+            # Add any "unique_together" constraints from the database
             # NOTE: "unique_together" may be deprecated in the future
             if getattr(self.model._meta, "unique_together", False):
                 logger.debug(
@@ -135,7 +134,7 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
         with connection.schema_editor() as schema_editor:
             index_together = getattr(self.model._meta, "index_together", False)
             if index_together:
-                # Add any "index_together" contraints to the database.
+                # Add any "index_together" constraints to the database.
                 # NOTE: "index_together has been removed from Django 5.1
                 logger.debug("Restoring index_together of %s", index_together)
                 args = (self.model, (), index_together)
