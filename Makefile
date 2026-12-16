@@ -112,7 +112,7 @@ package-check: ## Build, install, and import PACKAGE in an isolated environment
 	$(UV) build --wheel --out-dir "$$temp_dir/dist"; \
 	$(RUN) check-wheel-contents "$$temp_dir"/dist/*.whl; \
 	$(UV) venv --no-project "$$temp_dir/venv"; \
-	$(UV) pip install --python "$$temp_dir/venv/bin/python" "$$temp_dir"/dist/*.whl; \
+	$(UV) pip install --python "$$temp_dir/venv/bin/python" "$$temp_dir"/dist/*.whl "psycopg[binary]"; \
 	cd "$$temp_dir" && "$$temp_dir/venv/bin/python" -c 'import importlib; importlib.import_module("$(PACKAGE)")'
 
 package-verify: package-check coverage ## Run package import and coverage checks
