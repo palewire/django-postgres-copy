@@ -650,6 +650,7 @@ dev = [
 ]
 docs = [
     { name = "myst-parser" },
+    { name = "psycopg", extra = ["binary"] },
     { name = "sphinx", version = "9.0.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.12.*'" },
     { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
@@ -703,6 +704,7 @@ dev = [
 ]
 docs = [
     { name = "myst-parser" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.1" },
     { name = "sphinx" },
     { name = "sphinx-autobuild" },
     { name = "sphinx-copybutton" },

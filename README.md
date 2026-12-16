@@ -1,11 +1,35 @@
-### Links
+# django-postgres-copy
 
--  Documentation: [palewi.re/docs/django-postgres-copy/](https://palewi.re/docs/django-postgres-copy/)
--  Issues: [github.com/palewire/django-postgres-copy/issues](https://github.com/palewire/django-postgres-copy/issues)
--  Packaging: [pypi.python.org/pypi/django-postgres-copy](https://pypi.python.org/pypi/django-postgres-copy)
--  Testing: [github.com/palewire/django-postgres-copy/actions](https://github.com/palewire/django-postgres-copy/actions/workflows/test.yaml)
+Quickly import and export delimited data with Django support for PostgreSQL's `COPY` command.
 
-### Contributing
+```python
+from myapp.models import MyModel
 
-To set up a development environment, run `uv sync --all-extras` after forking and cloning the repository.
-To run tests, use `uv run pytest tests`
+MyModel.objects.from_csv("./data.csv")
+MyModel.objects.to_csv("./export.csv")
+```
+
+Install it with a database driver, either psycopg 3 or psycopg 2.
+
+```sh
+pip install "django-postgres-copy[psycopg]"
+```
+
+Supports Python 3.11 to 3.14 and Django 5.2 to 6.1.
+
+## Links
+
+- Documentation: [palewi.re/docs/django-postgres-copy/](https://palewi.re/docs/django-postgres-copy/)
+- Issues: [github.com/palewire/django-postgres-copy/issues](https://github.com/palewire/django-postgres-copy/issues)
+- Packaging: [pypi.org/project/django-postgres-copy](https://pypi.org/project/django-postgres-copy/)
+- Testing: [github.com/palewire/django-postgres-copy/actions](https://github.com/palewire/django-postgres-copy/actions/workflows/continuous-deployment.yaml)
+
+## Contributing
+
+Fork and clone the repository, then set up a development environment:
+
+```sh
+make bootstrap
+```
+
+Run the fast checks with `make check` and the full local suite with `make verify`. The tests need a PostgreSQL server; see [CONTRIBUTING.md](CONTRIBUTING.md) and [AGENTS.md](AGENTS.md) for details.

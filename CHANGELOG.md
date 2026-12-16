@@ -1,0 +1,39 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [Unreleased]
+
+### Added
+
+- Add `make` targets for checking, testing, building, and documenting the
+  project, and an `AGENTS.md` guide for people and assistants.
+- Test against Django 5.2, 6.0, and 6.1 on Python 3.11 to 3.14, with both
+  psycopg 3 and psycopg 2.
+- Add `psycopg` and `psycopg2` optional dependencies, so
+  `pip install django-postgres-copy[psycopg]` installs a driver.
+
+### Changed
+
+- Require Django 5.2 or newer and Python 3.11 or newer.
+- Publish to PyPI with trusted publishing instead of an API token.
+- Check types with ty instead of mypy, and lint with a stricter Ruff
+  configuration.
+- Narrow the errors that `CopyManager.from_csv` ignores while dropping and
+  restoring constraints and indexes to database, `NotImplementedError`, and
+  `ValueError` errors. Other errors now propagate.
+- Replace the `CLAUDE.md` file with `AGENTS.md`.
+
+### Removed
+
+- Drop support for Python 3.9 and 3.10 and for Django 4.2 and 5.1.
+- Remove the fallback for Django 1.11 in `to_csv`.
+
+### Security
+
+- Pin GitHub Actions to current releases, run them with read-only permissions,
+  and add CodeQL and OpenSSF Scorecard scans.
+
+[Unreleased]: https://github.com/palewire/django-postgres-copy/compare/2.8.0...HEAD

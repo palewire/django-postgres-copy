@@ -4,7 +4,6 @@ include .gitattributes
 include .gitignore
 include .pre-commit-config.yaml
 include .python-version
-include CLAUDE.md
 include CODE_OF_CONDUCT.md
 include LICENSE
 include Makefile
@@ -16,3 +15,8 @@ recursive-include tests *.py *.csv
 recursive-include .github *
 include zizmor.yml
 recursive-include .devcontainer *
+include AGENTS.md
+include CHANGELOG.md
+include CONTRIBUTING.md
+include RELEASING.md
+include SECURITY.md
