@@ -17,6 +17,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Fix the API reference in the documentation, which printed raw
+  reStructuredText, and use the autodoc styles in sphinx-palewire-theme 0.1.11.
 - Require Django 5.2 or newer and Python 3.11 or newer.
 - Publish to PyPI with trusted publishing instead of an API token.
 - Check types with ty instead of mypy, and lint with a stricter Ruff

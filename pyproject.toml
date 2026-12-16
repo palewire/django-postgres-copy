@@ -69,7 +69,7 @@ docs = [
     "sphinx_copybutton",
     "psycopg[binary]>=3.1",
     "myst-parser",
-    "sphinx-palewire-theme>=0.1.10",
+    "sphinx-palewire-theme>=0.1.11",
 ]
 
 [tool.uv]
