@@ -13,3 +13,4 @@ recursive-include docs *.rst *.py Makefile
 recursive-include scripts *.py *.json
 recursive-include tests *.py *.csv
 recursive-include .github *
+include zizmor.yml
