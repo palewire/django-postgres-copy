@@ -1,33 +1,61 @@
-"""Configure Sphinx configuration."""
+"""Configuration file for the Sphinx documentation builder."""
 
-from __future__ import annotations
-
-import sys
 from datetime import UTC, datetime
-from pathlib import Path
-from typing import Any
+from importlib.metadata import metadata
+from importlib.metadata import version as distribution_version
 
-sys.path.insert(0, str(Path("..").resolve()))
+import django
+from django.conf import settings
 
-source_suffix = ".rst"
-master_doc = "index"
+# Importing the library's modules for autodoc needs configured Django settings.
+settings.configure()
+django.setup()
 
-project = "django-postgres-copy"
+distribution = metadata("django-postgres-copy")
+project = distribution["Name"]
+author = distribution["Author"] or distribution["Author-email"]
+version = distribution_version(project)
+release = version
 year = datetime.now(UTC).year
-copyright = f"{year} palewire"
+copyright = f"{year}, {author}"
 
-exclude_patterns = ["_build"]
-
-html_theme = "palewire"
-html_sidebars: dict[Any, Any] = {}
-html_theme_options: dict[Any, Any] = {
-    "canonical_url": f"https://palewi.re/docs/{project}/",
-    "nosidebar": True,
-}
-
+language = "en"
+templates_path = ["_templates"]
+html_static_path = []
+exclude_patterns = ["_build", "Thumbs.db", ".DS_Store"]
 pygments_style = "sphinx"
 
 extensions = [
+    "palewire",
+    "myst_parser",
     "sphinx.ext.autodoc",
+    "sphinx.ext.autosummary",
+    "sphinx.ext.intersphinx",
     "sphinx.ext.napoleon",
+    "sphinx_copybutton",
 ]
+
+autodoc_member_order = "bysource"
+autodoc_typehints = "description"
+autodoc_default_options = {
+    "members": True,
+    "member-order": "bysource",
+    "show-inheritance": True,
+}
+autosummary_generate = True
+
+intersphinx_mapping = {
+    "python": ("https://docs.python.org/3", None),
+    "django": (
+        "https://docs.djangoproject.com/en/stable/",
+        "https://docs.djangoproject.com/en/stable/_objects/",
+    ),
+}
+
+linkcheck_timeout = 10
+linkcheck_retries = 2
+
+html_theme = "palewire"
+html_baseurl = "https://palewi.re/docs/django-postgres-copy/"
+palewire_layout = "wide"
+palewire_navigation = "sidebar"
