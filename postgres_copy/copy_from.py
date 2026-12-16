@@ -1,4 +1,3 @@
-#!/usr/bin/env python
 """Handlers for working with PostgreSQL's COPY command."""
 
 import csv
