@@ -57,5 +57,5 @@ linkcheck_retries = 2
 
 html_theme = "palewire"
 html_baseurl = "https://palewi.re/docs/django-postgres-copy/"
-palewire_layout = "wide"
-palewire_navigation = "sidebar"
+palewire_layout = "narrow"
+palewire_navigation = "minimal"

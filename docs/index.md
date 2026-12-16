@@ -478,16 +478,35 @@ class Command(BaseCommand):
         )
 ```
 
+## API reference
+
+```{currentmodule} postgres_copy
+```
+
+### Manager and queryset
+
+```{autoclass} CopyManager
+```
+
+```{autoclass} CopyQuerySet
+```
+
+### Importing
+
+```{autoclass} CopyMapping
+```
+
+### Exporting
+
+```{autoclass} CopyToQuery
+```
+
+```{autoclass} SQLCopyToCompiler
+```
+
 ## Open-source resources
 
 - Code: [github.com/palewire/django-postgres-copy](https://github.com/palewire/django-postgres-copy)
 - Issues: [github.com/palewire/django-postgres-copy/issues](https://github.com/palewire/django-postgres-copy/issues)
 - Packaging: [pypi.python.org/pypi/django-postgres-copy](https://pypi.python.org/pypi/django-postgres-copy)
 - Testing: [github.com/palewire/django-postgres-copy/actions](https://github.com/palewire/django-postgres-copy/actions/workflows/continuous-deployment.yaml)
-
-```{toctree}
-:hidden:
-:maxdepth: 1
-
-api
-```
