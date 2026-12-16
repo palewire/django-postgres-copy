@@ -480,28 +480,34 @@ class Command(BaseCommand):
 
 ## API reference
 
-```{currentmodule} postgres_copy
+```{eval-rst}
+.. currentmodule:: postgres_copy
 ```
 
 ### Manager and queryset
 
-```{autoclass} CopyManager
+```{eval-rst}
+.. autoclass:: CopyManager
 ```
 
-```{autoclass} CopyQuerySet
+```{eval-rst}
+.. autoclass:: CopyQuerySet
 ```
 
 ### Importing
 
-```{autoclass} CopyMapping
+```{eval-rst}
+.. autoclass:: CopyMapping
 ```
 
 ### Exporting
 
-```{autoclass} CopyToQuery
+```{eval-rst}
+.. autoclass:: CopyToQuery
 ```
 
-```{autoclass} SQLCopyToCompiler
+```{eval-rst}
+.. autoclass:: SQLCopyToCompiler
 ```
 
 ## Open-source resources
