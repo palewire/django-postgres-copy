@@ -179,7 +179,17 @@ def test_bootstrap_orchestrates_files_and_locked_sync(tmp_path: Path) -> None:
     )
     assert runner.executed == [
         (
-            ("custom-uv", "sync", "--all-groups", "--locked"),
+            (
+                "custom-uv",
+                "sync",
+                "--group",
+                "dev",
+                "--group",
+                "docs",
+                "--group",
+                "test-psycopg",
+                "--locked",
+            ),
             current.resolve(),
         )
     ]

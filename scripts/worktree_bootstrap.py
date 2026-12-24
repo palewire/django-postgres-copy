@@ -283,8 +283,20 @@ def bootstrap(cwd: Path, uv: str, runner: Runner) -> GitCheckout:
         checkout.current,
         worktree_identifier(checkout.current),
     )
+    # Not --all-groups: the test-psycopg and test-psycopg2 groups conflict, so
+    # install the same groups as `make install-all` (psycopg 3 driver).
     runner.execute(
-        (uv, "sync", "--all-groups", "--locked"),
+        (
+            uv,
+            "sync",
+            "--group",
+            "dev",
+            "--group",
+            "docs",
+            "--group",
+            "test-psycopg",
+            "--locked",
+        ),
         checkout.current,
     )
     # Every step above is required and safe to re-run. Put any optional step
