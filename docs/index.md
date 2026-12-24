@@ -55,7 +55,7 @@ The package can be installed from the Python Package Index with `pip`.
 $ pip install django-postgres-copy
 ```
 
-You will have to have Django, PostgreSQL and an adapter between the two, such as [psycopg2](http://initd.org/psycopg/docs/) or [psycopg 3](https://www.psycopg.org/psycopg3/)), installed to put this library to use.
+You will have to have Django, PostgreSQL and an adapter between the two, such as [psycopg2](https://www.psycopg.org/docs/) or [psycopg 3](https://www.psycopg.org/psycopg3/)), installed to put this library to use.
 
 ## An example
 
