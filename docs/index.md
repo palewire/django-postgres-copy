@@ -9,7 +9,7 @@ Quickly import and export delimited data with Django support for PostgreSQL's CO
 
 ## Why and what for?
 
-[The people](http://www.californiacivicdata.org/about/) who made this library are data journalists. We are often downloading, cleaning and analyzing new data.
+[The people](https://californiacivicdata.org/about/) who made this library are data journalists. We are often downloading, cleaning and analyzing new data.
 
 That means we write a load of loaders. In the past we did this by looping through each row and saving it to the database using the Django's ORM [create method](https://docs.djangoproject.com/en/dev/ref/models/querysets/#django.db.models.query.QuerySet.create).
 
@@ -24,7 +24,7 @@ for row in data:
 
 That works, but if you have a big file Django will rack up a database query for each row. That can take a long time to finish.
 
-Lucky for us, PostgreSQL has a built-in tool called [COPY](http://www.postgresql.org/docs/9.4/static/sql-copy.html) that hammers data in and out the database with one quick query.
+Lucky for us, PostgreSQL has a built-in tool called [COPY](https://www.postgresql.org/docs/current/sql-copy.html) that hammers data in and out the database with one quick query.
 
 This package tries to make using COPY as easy as any other database routine supported by Django. It is implemented by a custom [model manager](https://docs.djangoproject.com/en/dev/topics/db/managers/).
 
@@ -55,7 +55,7 @@ The package can be installed from the Python Package Index with `pip`.
 $ pip install django-postgres-copy
 ```
 
-You will have to have Django, PostgreSQL and an adapter between the two, such as [psycopg2](http://initd.org/psycopg/docs/) or [psycopg 3](https://www.psycopg.org/psycopg3/)), installed to put this library to use.
+You will have to have Django, PostgreSQL and an adapter between the two, such as [psycopg2](https://www.psycopg.org/docs/) or [psycopg 3](https://www.psycopg.org/psycopg3/)), installed to put this library to use.
 
 ## An example
 
@@ -215,7 +215,7 @@ One approach is to create a custom Django field.
 
 You can provide a SQL statement for how to transform the data during the insert into the model table. The transformation must include a string interpolation keyed to "name", where the title of the database column will be slotted.
 
-This example uses a [CASE statement](http://www.postgresql.org/docs/9.4/static/plpgsql-control-structures.html) to transforms the data.
+This example uses a [CASE statement](https://www.postgresql.org/docs/current/plpgsql-control-structures.html) to transforms the data.
 
 ```python
 from django.db.models.fields import IntegerField
@@ -514,5 +514,5 @@ class Command(BaseCommand):
 
 - Code: [github.com/palewire/django-postgres-copy](https://github.com/palewire/django-postgres-copy)
 - Issues: [github.com/palewire/django-postgres-copy/issues](https://github.com/palewire/django-postgres-copy/issues)
-- Packaging: [pypi.python.org/pypi/django-postgres-copy](https://pypi.python.org/pypi/django-postgres-copy)
+- Packaging: [pypi.python.org/pypi/django-postgres-copy](https://pypi.org/project/django-postgres-copy/)
 - Testing: [github.com/palewire/django-postgres-copy/actions](https://github.com/palewire/django-postgres-copy/actions/workflows/continuous-deployment.yaml)
