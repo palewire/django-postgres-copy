@@ -188,7 +188,7 @@ Your CSV can have more columns than your model needs. Name the ones you want in 
 Person.objects.from_csv("people.csv", mapping=dict(name="NAME", number="NUMBER"))
 ```
 
-Model fields you leave out must allow null values in the database, or be filled with `static_mapping`. Django's `default` values are not applied during a load.
+A model field you leave out must be one the database can fill itself: a column that allows null, has a database default (such as an automatic primary key or a field with `db_default`), or is set with `static_mapping`. Django's `default` values are not applied during a load.
 
 ### Transforming data
 
