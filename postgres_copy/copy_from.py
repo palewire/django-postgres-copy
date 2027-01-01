@@ -21,6 +21,9 @@ if typing.TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# The first PostgreSQL release with ON CONFLICT.
+ON_CONFLICT_VERSION = 90500
+
 
 class TemplatedField(typing.Protocol):
     """A model field that carries a `copy_template` string."""
@@ -190,7 +193,7 @@ class CopyMapping:
             True if the server version supports ON CONFLICT.
         """
         pg_version = getattr(self.conn, "pg_version", 0)
-        return bool(pg_version >= 90500)
+        return bool(pg_version >= ON_CONFLICT_VERSION)
 
     def get_field(self, name: str) -> Field | None:
         """Return the field on the database model matching the provided name.
@@ -355,7 +358,7 @@ class CopyMapping:
             "extra_options": "",
             "header_list": ", ".join([f'"{h}"' for h in self.headers]),
         }
-        if self.quote_character:
+        if bool(self.quote_character):
             options["extra_options"] += f" QUOTE '{self.quote_character}'"
         if self.delimiter:
             options["extra_options"] += f" DELIMITER '{self.delimiter}'"
@@ -367,7 +370,7 @@ class CopyMapping:
         if self.force_null is not None:
             force_null = ",".join(f'"{s}"' for s in self.force_null)
             options["extra_options"] += f" FORCE NULL {force_null}"
-        if self.encoding:
+        if bool(self.encoding):
             options["extra_options"] += f" ENCODING '{self.encoding}'"
         return sql % options
 
