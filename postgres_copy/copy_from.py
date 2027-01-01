@@ -181,7 +181,7 @@ class CopyMapping:
         return pathlib.Path(csv_path).open()
 
     @contextlib.contextmanager
-    def _closing_on_error(self) -> typing.Generator[None]:
+    def _closing_on_error(self) -> typing.Generator[None, None, None]:
         """Close a file this object opened if something goes wrong.
 
         Yields:
