@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.10.0] - 2027-01-01
+
 ### Security
 
 - Fix SQL injection through the column headers of an imported CSV file, and
@@ -69,5 +71,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Pin GitHub Actions to current releases, run them with read-only permissions,
   and add CodeQL and OpenSSF Scorecard scans.
 
-[Unreleased]: https://github.com/palewire/django-postgres-copy/compare/2.9.0...HEAD
+[Unreleased]: https://github.com/palewire/django-postgres-copy/compare/2.10.0...HEAD
+[2.10.0]: https://github.com/palewire/django-postgres-copy/compare/2.9.0...2.10.0
 [2.9.0]: https://github.com/palewire/django-postgres-copy/compare/2.8.0...2.9.0
