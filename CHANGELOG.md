@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A failed `from_csv` no longer removes constraints or indexes. Before, a
+  duplicate row under `unique_together` was loaded and the rule was silently
+  lost. Now the error is raised and nothing changes.
+- `from_csv(using=...)` now drops and restores constraints and indexes on that
+  database, not the default one.
+
+### Changed
+
+- `from_csv` runs in one transaction, so other queries on the table wait until
+  the load finishes.
+- `restore_constraints` and `restore_indexes` now raise errors instead of
+  skipping them.
+
 ## [2.9.0] - 2026-12-31
 
 ### Added

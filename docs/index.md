@@ -178,6 +178,8 @@ The `from_csv` manager method has the following arguments and keywords options. 
 | `static_mapping` | Set model attributes not in the CSV the same for every row in the database by providing a dictionary with the name of the columns as keys and the static inputs as values. |
 | `temp_table_name` | Set the name of the temporary database table name used to stage data during import. If not provided, a name will be generated on the fly. The generated name is not guaranteed to be unique, which could negatively impact parallel import operations. |
 
+The whole load runs in one transaction. If it fails, for instance on a duplicate value, the error is raised and the table keeps its old rows, constraints and indexes. While constraints or indexes are dropped, other queries on the table wait until the load finishes.
+
 ### Transforming data
 
 By default, the COPY command cannot transform data on-the-fly as it is loaded into the database.
