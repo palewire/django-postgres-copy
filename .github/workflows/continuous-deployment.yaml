@@ -39,47 +39,6 @@ jobs:
       - name: Prune uv cache
         run: uv cache prune --ci
 
-  coverage:
-    name: Require full test coverage
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:18
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: postgres
-        ports:
-          - 5432:5432
-        # The postgres container does not provide a healthcheck on its own.
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      PGPASSWORD: postgres
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - id: install-uv
-        name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
-        with:
-          # Exact uv version. Bump by hand; Dependabot does not track it.
-          version: "0.13.8"
-          enable-cache: true
-          cache-dependency-glob: "uv.lock"
-
-      - name: Require full coverage across both drivers
-        run: make coverage-all
-
-      - name: Prune uv cache
-        run: uv cache prune --ci
-
   postgis:
     name: Test GeoDjango, ${{ matrix.driver }}
     strategy:
@@ -127,6 +86,47 @@ jobs:
 
       - name: Run the GeoDjango tests
         run: make test-postgis
+
+      - name: Prune uv cache
+        run: uv cache prune --ci
+
+  coverage:
+    name: Require full test coverage
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        # The postgres container does not provide a healthcheck on its own.
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      PGPASSWORD: postgres
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - id: install-uv
+        name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          # Exact uv version. Bump by hand; Dependabot does not track it.
+          version: "0.13.8"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+
+      - name: Require full coverage across both drivers
+        run: make coverage-all
 
       - name: Prune uv cache
         run: uv cache prune --ci
