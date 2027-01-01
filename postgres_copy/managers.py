@@ -3,7 +3,15 @@
 import logging
 import typing
 
-from django.db import DatabaseError, connection, models
+from django.db import (
+    DatabaseError,
+    connection,
+    connections,
+    models,
+    router,
+    transaction,
+)
+from django.db.backends.base.base import BaseDatabaseWrapper
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.transaction import TransactionManagementError
 
@@ -46,13 +54,24 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
         """
         return [f for f in self.model._meta.fields if getattr(f, "db_index", False)]
 
+    @property
+    def schema_connection(self) -> BaseDatabaseWrapper:
+        """Return the connection whose schema should be changed.
+
+        Returns:
+            The connection chosen with `using`, or the model's write database.
+        """
+        return connections[
+            getattr(self, "_db", None) or router.db_for_write(self.model)
+        ]
+
     def edit_schema(
         self,
         schema_editor: BaseDatabaseSchemaEditor,
         method_name: str,
         args: tuple[object, ...],
     ) -> None:
-        """Edit the schema without throwing errors.
+        """Remove part of the schema, skipping it if that fails.
 
         This allows for the add and drop methods to be run frequently and without fear.
 
@@ -62,14 +81,34 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
             args: The positional arguments to pass to that method.
         """
         try:
-            getattr(schema_editor, method_name)(*args)
+            # The savepoint keeps a skipped error from spoiling the transaction.
+            with transaction.atomic(using=schema_editor.connection.alias):
+                getattr(schema_editor, method_name)(*args)
         except (DatabaseError, NotImplementedError, ValueError):
             logger.debug("Edit of %s.%s failed. Skipped", schema_editor, method_name)
+
+    def restore_schema(
+        self,
+        schema_editor: BaseDatabaseSchemaEditor,
+        method_name: str,
+        args: tuple[object, ...],
+    ) -> None:
+        """Put part of the schema back. Errors from the database are raised.
+
+        Args:
+            schema_editor: The schema editor to call.
+            method_name: The name of the schema editor method to run.
+            args: The positional arguments to pass to that method.
+
+        Examples:
+            >>> queryset.restore_schema(editor, "add_index", args)  # doctest: +SKIP
+        """
+        getattr(schema_editor, method_name)(*args)
 
     def drop_constraints(self) -> None:
         """Drop constraints on the model and its fields."""
         logger.debug("Dropping constraints from %s", self.model.__name__)
-        with connection.schema_editor() as schema_editor:
+        with self.schema_connection.schema_editor() as schema_editor:
             # Remove any "unique_together" constraints
             # NOTE: "unique_together" may be deprecated in the future
             if getattr(self.model._meta, "unique_together", False):
@@ -90,7 +129,7 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
     def drop_indexes(self) -> None:
         """Drop indexes on the model and its fields."""
         logger.debug("Dropping indexes from %s", self.model.__name__)
-        with connection.schema_editor() as schema_editor:
+        with self.schema_connection.schema_editor() as schema_editor:
             index_together = getattr(self.model._meta, "index_together", False)
             if index_together:
                 # Remove any "index_together" constraints
@@ -108,9 +147,12 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
                 self.edit_schema(schema_editor, "alter_field", args)
 
     def restore_constraints(self) -> None:
-        """Restore constraints on the model and its fields."""
+        """Restore constraints on the model and its fields.
+
+        Errors from the database are raised.
+        """
         logger.debug("Adding constraints to %s", self.model.__name__)
-        with connection.schema_editor() as schema_editor:
+        with self.schema_connection.schema_editor() as schema_editor:
             # Add any "unique_together" constraints from the database
             # NOTE: "unique_together" may be deprecated in the future
             if getattr(self.model._meta, "unique_together", False):
@@ -118,7 +160,7 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
                     "Adding unique_together of %s", self.model._meta.unique_together
                 )
                 args = (self.model, (), self.model._meta.unique_together)
-                self.edit_schema(schema_editor, "alter_unique_together", args)
+                self.restore_schema(schema_editor, "alter_unique_together", args)
 
             # Add any constraints to the fields
             for field in self.constrained_fields:
@@ -126,19 +168,22 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
                 field_copy = typing.cast("ToggleableField", field.__copy__())
                 field_copy.db_constraint = False
                 args = (self.model, field_copy, field)
-                self.edit_schema(schema_editor, "alter_field", args)
+                self.restore_schema(schema_editor, "alter_field", args)
 
     def restore_indexes(self) -> None:
-        """Restore indexes on the model and its fields."""
+        """Restore indexes on the model and its fields.
+
+        Errors from the database are raised.
+        """
         logger.debug("Adding indexes to %s", self.model.__name__)
-        with connection.schema_editor() as schema_editor:
+        with self.schema_connection.schema_editor() as schema_editor:
             index_together = getattr(self.model._meta, "index_together", False)
             if index_together:
                 # Add any "index_together" constraints to the database.
                 # NOTE: "index_together has been removed from Django 5.1
                 logger.debug("Restoring index_together of %s", index_together)
                 args = (self.model, (), index_together)
-                self.edit_schema(schema_editor, "alter_index_together", args)
+                self.restore_schema(schema_editor, "alter_index_together", args)
 
             # Add any indexes to the fields
             for field in self.indexed_fields:
@@ -146,7 +191,7 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
                 field_copy = typing.cast("ToggleableField", field.__copy__())
                 field_copy.db_index = False
                 args = (self.model, field_copy, field)
-                self.edit_schema(schema_editor, "alter_field", args)
+                self.restore_schema(schema_editor, "alter_field", args)
 
 
 class CopyQuerySet(ConstraintQuerySet):
@@ -170,6 +215,9 @@ class CopyQuerySet(ConstraintQuerySet):
             drop_indexes: Whether to drop indexes during the load.
             silent: Whether to suppress status messages.
             **kwargs: Extra options passed to `CopyMapping`.
+
+        If the load fails, for instance on a duplicate value, the error is raised
+        and nothing changes.
 
         Returns:
             The number of rows inserted.
@@ -205,17 +253,21 @@ class CopyQuerySet(ConstraintQuerySet):
             **typing.cast("dict[str, typing.Any]", kwargs),
         )
 
-        if drop_constraints:
-            self.drop_constraints()
-        if drop_indexes:
-            self.drop_indexes()
+        # One transaction, so a failed load leaves the rows, constraints and
+        # indexes as they were.
+        queryset = typing.cast("CopyQuerySet", self.using(copy_mapping.using))
+        with transaction.atomic(using=copy_mapping.using):
+            if drop_constraints:
+                queryset.drop_constraints()
+            if drop_indexes:
+                queryset.drop_indexes()
 
-        insert_count = copy_mapping.save(silent=silent)
+            insert_count = copy_mapping.save(silent=silent)
 
-        if drop_constraints:
-            self.restore_constraints()
-        if drop_indexes:
-            self.restore_indexes()
+            if drop_constraints:
+                queryset.restore_constraints()
+            if drop_indexes:
+                queryset.restore_indexes()
 
         return insert_count
 
