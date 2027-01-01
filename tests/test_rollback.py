@@ -11,6 +11,7 @@ from .models import IndexThenKeyMockObject, MockObject, TwoKeysMockObject
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "other"])
 
 MAPPING = {"name": "NAME", "number": "NUMBER"}
+DROP = {"drop_constraints": True, "drop_indexes": True}
 ONE_ROW = "NAME,NUMBER\nben,1\n"
 
 
@@ -59,7 +60,7 @@ def test_duplicate_rolls_back(alias, drop_constraints, drop_indexes):
 def test_good_load_keeps_schema(alias):
     """A load that works puts every rule and index back."""
     before = schema(alias)
-    MockObject.objects.from_csv(io.StringIO(ONE_ROW), MAPPING, using=alias)
+    MockObject.objects.from_csv(io.StringIO(ONE_ROW), MAPPING, using=alias, **DROP)
     assert schema(alias) == before
     assert MockObject.objects.using(alias).count() == 1
 
@@ -74,7 +75,7 @@ def test_load_with_constraint_that_cannot_be_dropped():
         )
     try:
         before = schema("default")
-        MockObject.objects.from_csv(io.StringIO(ONE_ROW), MAPPING)
+        MockObject.objects.from_csv(io.StringIO(ONE_ROW), MAPPING, **DROP)
         assert schema("default") == before
         assert MockObject.objects.count() == 1
     finally:
@@ -93,6 +94,7 @@ def test_deferred_foreign_keys_do_not_block_restoring_indexes(alias):
         {**MAPPING, "parent": "PARENT"},
         using=alias,
         drop_constraints=False,
+        drop_indexes=True,
     )
     assert schema(alias) == before
     assert manager.count() == 2
@@ -152,8 +154,19 @@ def test_conditional_rule_is_not_mistaken_for_unique_together():
     try:
         with mock.patch.object(MockObject._meta, "constraints", [partial]):
             before = schema("default")
-            MockObject.objects.from_csv(io.StringIO(ONE_ROW), MAPPING)
+            MockObject.objects.from_csv(io.StringIO(ONE_ROW), MAPPING, **DROP)
             assert schema("default") == before
     finally:
         with connections["default"].schema_editor() as editor:
             editor.remove_constraint(MockObject, partial)
+
+
+def test_a_load_leaves_the_table_alone_by_default():
+    """Nothing is dropped unless asked, so a load works inside a transaction."""
+    with (
+        mock.patch.object(MockObject.objects._queryset_class, "edit_schema") as edit,
+        transaction.atomic(),
+    ):
+        MockObject.objects.from_csv(io.StringIO(ONE_ROW), MAPPING)
+    edit.assert_not_called()
+    assert MockObject.objects.count() == 1

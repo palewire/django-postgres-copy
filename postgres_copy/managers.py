@@ -18,7 +18,7 @@ from django.db.transaction import TransactionManagementError
 from .copy_from import CopyMapping
 from .copy_to import CopyToQuery
 from .quoting import column_list, quote_literal
-from .upsert import drop_choices
+from .upsert import check_drop_options
 
 if typing.TYPE_CHECKING:
     from django.db.models.fields import Field
@@ -249,8 +249,8 @@ class CopyQuerySet(ConstraintQuerySet):
         self,
         csv_path: str | typing.BinaryIO | typing.TextIO,
         mapping: dict[str, str] | None = None,
-        drop_constraints: bool | None = None,
-        drop_indexes: bool | None = None,
+        drop_constraints: bool = False,
+        drop_indexes: bool = False,
         silent: bool = True,
         **kwargs: object,
     ) -> int:
@@ -259,10 +259,10 @@ class CopyQuerySet(ConstraintQuerySet):
         Args:
             csv_path: A path to a CSV file or an open file object.
             mapping: A dictionary of model field names to CSV header names.
-            drop_constraints: Whether to drop constraints during the load.
-                Defaults to True, or False when handling conflicts.
-            drop_indexes: Whether to drop indexes during the load. Defaults to
-                True, or False when handling conflicts.
+            drop_constraints: Whether to drop constraints during the load and
+                restore them afterward. This can speed up large loads.
+            drop_indexes: Whether to drop indexes during the load and restore
+                them afterward.
             silent: Whether to suppress status messages.
             **kwargs: Extra options passed to `CopyMapping`.
 
@@ -276,9 +276,7 @@ class CopyQuerySet(ConstraintQuerySet):
             TransactionManagementError: If constraints or indexes would be
                 dropped inside a transaction block.
         """
-        drop_constraints, drop_indexes = drop_choices(
-            drop_constraints, drop_indexes, kwargs
-        )
+        check_drop_options(drop_constraints, drop_indexes, kwargs)
 
         # Dropping constraints or indices will fail with an opaque error for all but
         # very trivial databases which wouldn't benefit from this optimization anyway.
