@@ -4,6 +4,7 @@ import csv
 import logging
 import pathlib
 import sys
+import tempfile
 import typing
 from collections import OrderedDict
 from io import TextIOWrapper
@@ -23,6 +24,30 @@ logger = logging.getLogger(__name__)
 
 # The first PostgreSQL release with ON CONFLICT.
 ON_CONFLICT_VERSION = 90500
+
+# How much of a stream to copy to disk at a time.
+CHUNK_SIZE = 1024 * 1024
+BYTE_ORDER_MARK = "\ufeff"
+
+
+def _without_byte_order_mark(lines: typing.Iterable[str]) -> typing.Iterator[str]:
+    r"""Drop the invisible mark some programs, such as Excel, put first.
+
+    Args:
+        lines: The lines of a text file.
+
+    Yields:
+        The same lines, with the mark removed from the first.
+
+    Examples:
+        >>> list(_without_byte_order_mark(["\ufeffname", "ben"]))
+        ['name', 'ben']
+    """
+    lines = iter(lines)
+    for first in lines:
+        yield first.removeprefix(BYTE_ORDER_MARK)
+        break
+    yield from lines
 
 
 class TemplatedField(typing.Protocol):
@@ -80,8 +105,8 @@ class CopyMapping:
         # If the CSV is not a file object already ...
         self.csv_file: typing.TextIO | typing.BinaryIO
         if hasattr(csv_path_or_obj, "read"):
-            self.csv_file = typing.cast(
-                "typing.TextIO | typing.BinaryIO", csv_path_or_obj
+            self.csv_file = self._rewindable(
+                typing.cast("typing.TextIO | typing.BinaryIO", csv_path_or_obj)
             )
         else:
             # We know it's a string path at this point
@@ -151,6 +176,69 @@ class CopyMapping:
             The open text file.
         """
         return pathlib.Path(csv_path).open()
+
+    @staticmethod
+    def _rewindable(
+        source: typing.TextIO | typing.BinaryIO,
+    ) -> typing.TextIO | typing.BinaryIO:
+        """Make sure the file can be read twice: for its headers, then its rows.
+
+        Args:
+            source: An open file or stream.
+
+        Returns:
+            The source if it can rewind. Otherwise a temporary copy of it.
+
+        Examples:
+            >>> CopyMapping._rewindable(io.StringIO("a")).read()  # doctest: +SKIP
+            'a'
+        """
+        seekable = getattr(source, "seekable", None)
+        if seekable() if callable(seekable) else hasattr(source, "seek"):
+            return source
+
+        chunk = source.read(CHUNK_SIZE)
+        if isinstance(chunk, bytes):
+            binary = CopyMapping._temporary_binary_file()
+            while isinstance(chunk, bytes) and chunk:
+                binary.write(chunk)
+                chunk = source.read(CHUNK_SIZE)
+            copy: typing.TextIO | typing.BinaryIO = binary
+        else:
+            text = CopyMapping._temporary_text_file()
+            while isinstance(chunk, str) and chunk:
+                text.write(chunk)
+                chunk = source.read(CHUNK_SIZE)
+            copy = text
+        copy.seek(0)
+        # copy() closes what it loads, so close the original here.
+        if hasattr(source, "close"):
+            source.close()
+        return copy
+
+    @staticmethod
+    def _temporary_binary_file() -> typing.BinaryIO:
+        """Open a temporary file for bytes. It is deleted when closed.
+
+        Returns:
+            The open file.
+
+        Examples:
+            >>> CopyMapping._temporary_binary_file().close()
+        """
+        return tempfile.TemporaryFile("w+b")
+
+    @staticmethod
+    def _temporary_text_file() -> typing.TextIO:
+        """Open a temporary file for text. It is deleted when closed.
+
+        Returns:
+            The open file.
+
+        Examples:
+            >>> CopyMapping._temporary_text_file().close()
+        """
+        return tempfile.TemporaryFile("w+", encoding="utf-8", newline="")
 
     def save(self, silent: bool = False, stream: typing.TextIO = sys.stdout) -> int:
         """Save the contents of the CSV file to the database.
@@ -229,6 +317,9 @@ class CopyMapping:
 
         Returns:
             The header names.
+
+        Raises:
+            ValueError: If the file is empty.
         """
         logger.debug("Retrieving headers from %s", self.csv_file)
 
@@ -243,8 +334,10 @@ class CopyMapping:
             text_file = TextIOWrapper(
                 typing.cast("typing.BinaryIO", self.csv_file), encoding=encoding
             )
-            csv_reader = csv.reader(text_file, delimiter=self.delimiter)
-            headers = next(csv_reader)
+            csv_reader = csv.reader(
+                _without_byte_order_mark(text_file), delimiter=self.delimiter
+            )
+            headers = next(csv_reader, None)
             # Detach the wrapper so the file stays open
             text_file.detach()
         else:
@@ -252,26 +345,30 @@ class CopyMapping:
             try:
                 # Try to read directly
                 csv_reader = csv.reader(
-                    typing.cast("typing.Iterable[str]", self.csv_file),
+                    _without_byte_order_mark(
+                        typing.cast("typing.Iterable[str]", self.csv_file)
+                    ),
                     delimiter=self.delimiter,
                 )
-                headers = next(csv_reader)
+                headers = next(csv_reader, None)
             except (csv.Error, TypeError, AttributeError):
                 # If that fails, try the binary approach as a fallback
-                if hasattr(self.csv_file, "seek"):
-                    self.csv_file.seek(0)
+                self.csv_file.seek(0)
                 encoding = self.encoding or "utf-8"
                 text_file = TextIOWrapper(
                     typing.cast("typing.BinaryIO", self.csv_file), encoding=encoding
                 )
-                csv_reader = csv.reader(text_file, delimiter=self.delimiter)
-                headers = next(csv_reader)
+                csv_reader = csv.reader(
+                    _without_byte_order_mark(text_file), delimiter=self.delimiter
+                )
+                headers = next(csv_reader, None)
                 text_file.detach()
 
-        # Move back to the top of the file if possible
-        if hasattr(self.csv_file, "seek"):
-            self.csv_file.seek(0)
+        # Move back to the top of the file
+        self.csv_file.seek(0)
 
+        if headers is None:
+            raise ValueError("The CSV file is empty")
         return headers
 
     def validate_mapping(self) -> None:
@@ -462,8 +559,9 @@ class CopyMapping:
             if field is not None:
                 model_fields.append(f'"{field.get_attname_column()[1]}"')
 
-        for k in self.static_mapping:
-            model_fields.append(f'"{k}"')
+        for name in self.static_mapping:
+            column = getattr(self.get_field(name), "column", name)
+            model_fields.append(f'"{column}"')
 
         options["model_fields"] = ", ".join(model_fields)
 
@@ -503,7 +601,7 @@ class CopyMapping:
         for v in self.static_mapping.values():
             # The database driver quotes the value, so it stays plain text.
             ops = typing.cast("DatabaseOperations", self.conn.ops)
-            temp_fields.append(ops.compose_sql("%s", [str(v)]))
+            temp_fields.append("NULL" if v is None else ops.compose_sql("%s", [str(v)]))
 
         # Join it all together
         options["temp_fields"] = ", ".join(temp_fields)
