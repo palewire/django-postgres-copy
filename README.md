@@ -7,6 +7,14 @@ from myapp.models import MyModel
 
 MyModel.objects.from_csv("./data.csv")
 MyModel.objects.to_csv("./export.csv")
+
+# Add new rows and update existing ones
+MyModel.objects.from_csv(
+    "./data.csv",
+    update_conflicts=True,
+    unique_fields=["email"],
+    update_fields=["name"],
+)
 ```
 
 Install it with a database driver, either psycopg 3 or psycopg 2.

@@ -18,6 +18,7 @@ from django.db.models import Field, Model
 
 from .psycopg_compat import CursorProtocol, copy_from
 from .quoting import escape_name, quote_literal, quote_name
+from .upsert import ConflictOptions, Upsert
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +71,7 @@ class CopyMapping:
         ignore_conflicts: bool = False,
         static_mapping: typing.Mapping[str, str | None] | None = None,
         temp_table_name: str | None = None,
+        **conflict_options: typing.Unpack[ConflictOptions],
     ) -> None:
         """Set up the mapping, open the CSV and validate everything.
 
@@ -88,6 +90,9 @@ class CopyMapping:
             ignore_conflicts: Whether to skip rows that conflict on insert.
             static_mapping: A dictionary of model field names to fixed values.
             temp_table_name: The name of the temporary table to COPY into.
+            **conflict_options: `update_conflicts`, `unique_fields`,
+                `update_fields` and `ignore_unchanged`, to update rows that
+                already exist.
 
         Raises:
             ValueError: If the CSV path does not exist or the mapping is invalid.
@@ -158,6 +163,13 @@ class CopyMapping:
 
             # Make sure the everything is legit
             self.validate_mapping()
+
+            self.upsert = Upsert.from_options(
+                model,
+                conflict_options,
+                [*self.mapping, *self.static_mapping],
+                self.ignore_conflicts,
+            )
 
             # Configure the name of our temporary table to COPY into
             self.temp_table_name = (
@@ -556,11 +568,29 @@ class CopyMapping:
         Returns:
             The SQL suffix.
         """
+        if self.upsert is not None:
+            return self.upsert.suffix(self.model._meta.db_table)
         if self.ignore_conflicts:
             return """
                 ON CONFLICT DO NOTHING;
             """
         return ";"
+
+    def _order_by(self, quoted_columns: list[str]) -> str:
+        """Sort rows for an upsert. Ordinary loads keep the file's order.
+
+        Args:
+            quoted_columns: The quoted columns being inserted.
+
+        Returns:
+            An ORDER BY clause, or nothing.
+
+        Examples:
+            >>> mapping._order_by(['"name"'])  # doctest: +SKIP
+        """
+        if self.upsert is None:
+            return ""
+        return self.upsert.order_by([name[1:-1] for name in quoted_columns])
 
     def prep_insert(self) -> str:
         """Create an INSERT statement for the temporary table's data.
@@ -574,7 +604,7 @@ class CopyMapping:
         sql = """
             INSERT INTO "%(model_table)s" (%(model_fields)s) (
             SELECT %(temp_fields)s
-            FROM %(temp_table)s)%(insert_suffix)s
+            FROM %(temp_table)s%(order_by)s)%(insert_suffix)s
         """
         options = {
             "model_table": self.model._meta.db_table,
@@ -597,6 +627,7 @@ class CopyMapping:
             model_fields.append(f'"{column}"')
 
         options["model_fields"] = ", ".join(model_fields)
+        options["order_by"] = self._order_by(model_fields)
 
         #
         # The temp fields to SELECT from

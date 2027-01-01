@@ -143,3 +143,24 @@ class IndexThenKeyMockObject(models.Model):
 class UniqueMockObject(models.Model):
     name = models.CharField(max_length=500, unique=True)
     objects = CopyManager()
+
+
+class Member(models.Model):
+    email = models.CharField(max_length=100, unique=True)
+    name = models.CharField(max_length=100, null=True)
+    score = MyIntegerField(null=True, db_column="Total Score")
+    objects = CopyManager()
+
+    class Meta:
+        app_label = "tests"
+
+
+class Pair(models.Model):
+    pk = models.CompositePrimaryKey("left", "right")
+    left = models.IntegerField()
+    right = models.IntegerField()
+    label = models.CharField(max_length=100)
+    objects = CopyManager()
+
+    class Meta:
+        app_label = "tests"
