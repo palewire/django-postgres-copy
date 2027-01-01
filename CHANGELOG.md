@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `from_csv` called after `using()` or `db_manager()` now loads into that
+  database. Before, the rows went to the default database. The `using`
+  argument still takes priority.
+
 ## [2.10.1] - 2027-01-01
 
 ### Fixed
