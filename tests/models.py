@@ -192,3 +192,15 @@ class NullKey(models.Model):
                 fields=["code"], name="null_key_code", nulls_distinct=False
             ),
         )
+
+
+class Handle(models.Model):
+    """Unique through a constraint, so a test can change the column's collation."""
+
+    login = models.CharField(max_length=100)
+    name = models.CharField(max_length=100)
+    objects = CopyManager()
+
+    class Meta:
+        app_label = "tests"
+        constraints = (models.UniqueConstraint(fields=["login"], name="handle_login"),)

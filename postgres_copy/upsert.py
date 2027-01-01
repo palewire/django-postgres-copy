@@ -108,10 +108,30 @@ class Upsert:
             tuple(str(field.column) for field in unique),
             tuple(str(field.column) for field in update),
             ignore_unchanged,
-            any(
-                isinstance(rule, UniqueConstraint) and rule.nulls_distinct is False
-                for rule in model._meta.constraints
-            ),
+            cls._nulls_match(model, {str(field.column) for field in unique}),
+        )
+
+    @classmethod
+    def _nulls_match(cls, model: type[Model], columns: set[str]) -> bool:
+        """Check whether the rule being targeted treats two nulls as equal.
+
+        Args:
+            model: The model being loaded.
+            columns: The unique columns of the upsert.
+
+        Returns:
+            True if an unconditional rule on exactly those columns says so.
+
+        Examples:
+            >>> Upsert._nulls_match(Person, {"email"})  # doctest: +SKIP
+        """
+        return any(
+            isinstance(rule, UniqueConstraint)
+            and rule.nulls_distinct is False
+            and rule.condition is None
+            and {str(field.column) for field in cls._fields(model, rule.fields)}
+            == columns
+            for rule in model._meta.constraints
         )
 
     @staticmethod

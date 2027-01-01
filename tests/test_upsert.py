@@ -1,14 +1,15 @@
 """Loading rows that may already exist."""
 
 import io
+from unittest import mock
 
 import pytest
 from django.core.exceptions import FieldDoesNotExist
-from django.db import Error, connections, transaction
+from django.db import Error, connections, models, transaction
 
 from postgres_copy import CopyMapping
 
-from .models import Excluded, Member, MockObject, NullKey, Pair
+from .models import Excluded, Handle, Member, MockObject, NullKey, Pair
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "other"])
 
@@ -353,3 +354,55 @@ def test_table_named_excluded(ignore_unchanged):
         ignore_unchanged=ignore_unchanged,
     )
     assert Excluded.objects.get().name == "new"
+
+
+@pytest.fixture
+def case_blind_login():
+    """Make the login column ignore case, as `db_collation` would."""
+    table = Handle._meta.db_table
+    field = Handle._meta.get_field("login")
+    alter = f"ALTER TABLE {table} ALTER COLUMN login TYPE varchar(100) COLLATE "
+    with connections["default"].cursor() as cursor:
+        cursor.execute(
+            "CREATE COLLATION case_blind (provider = icu, "
+            "locale = 'und-u-ks-level2', deterministic = false)"
+        )
+    try:
+        with connections["default"].cursor() as cursor:
+            cursor.execute(alter + "case_blind")
+        with mock.patch.object(field, "db_collation", "case_blind"):
+            yield
+    finally:
+        with connections["default"].cursor() as cursor:
+            cursor.execute(alter + '"default"')
+            cursor.execute("DROP COLLATION case_blind")
+
+
+@pytest.mark.parametrize("ignore_unchanged", [False, True])
+def test_repeats_follow_the_columns_collation(case_blind_login, ignore_unchanged):
+    Handle.objects.create(login="a", name="Ann")
+    with pytest.raises(Error, match="second time"):
+        Handle.objects.from_csv(
+            io.StringIO("login,name\na,Ann\nA,Ann\n"),
+            update_conflicts=True,
+            unique_fields=["login"],
+            update_fields=["name"],
+            ignore_unchanged=ignore_unchanged,
+        )
+    assert list(Handle.objects.values_list("login", "name")) == [("a", "Ann")]
+
+
+def test_an_unrelated_rule_does_not_make_blank_keys_equal():
+    unrelated = models.UniqueConstraint(
+        fields=["number"], name="unrelated", nulls_distinct=False
+    )
+    with mock.patch.object(MockObject._meta, "constraints", [unrelated]):
+        count = MockObject.objects.from_csv(
+            io.StringIO("NAME,NUMBER\nben,\nben,\n"),
+            {"name": "NAME", "number": "NUMBER"},
+            update_conflicts=True,
+            unique_fields=["name", "number"],
+            update_fields=["number"],
+            ignore_unchanged=True,
+        )
+    assert count == 2

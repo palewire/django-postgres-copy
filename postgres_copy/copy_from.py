@@ -611,7 +611,12 @@ class CopyMapping:
         for field_name, header in self.mapping.items():
             field = self.get_field(field_name)
             if field is not None and field.column in self.upsert.unique:
-                keys.append(self._select_expression(field_name, header))
+                key = self._select_expression(field_name, header)
+                # Compare as the column does, for example without regard to case.
+                collation = field.db_parameters(self.conn).get("collation")
+                if collation is not None:
+                    key = f"({key}) COLLATE {quote_name(str(collation))}"
+                keys.append(key)
         # A null from `static_mapping` means no row can match another.
         blank = any(
             value is None
