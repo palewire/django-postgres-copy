@@ -184,3 +184,20 @@ class Unclosable:
 
 def test_source_without_close():
     assert MockObject.objects.from_csv(Unclosable(TWO_ROWS), MAPPING) == 2
+
+
+@pytest.mark.parametrize(
+    ("chunk", "factory"),
+    [("NAME\n", "_temporary_text_file"), (b"NAME\n", "_temporary_binary_file")],
+)
+def test_a_stream_that_fails_leaves_no_open_copy(chunk, factory):
+    source = mock.Mock(spec=["read", "seekable"])
+    source.seekable.return_value = False
+    source.read.side_effect = [chunk, ConnectionError("lost")]
+    copy = mock.Mock()
+    with (
+        mock.patch.object(CopyMapping, factory, return_value=copy),
+        pytest.raises(ConnectionError),
+    ):
+        CopyMapping(MockObject, source, {"name": "NAME"})
+    copy.close.assert_called_once_with()

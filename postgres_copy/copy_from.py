@@ -69,7 +69,7 @@ class CopyMapping:
         force_null: list[str] | None = None,
         encoding: str | None = None,
         ignore_conflicts: bool = False,
-        static_mapping: dict[str, str] | None = None,
+        static_mapping: dict[str, str | None] | None = None,
         temp_table_name: str | None = None,
     ) -> None:
         """Set up the mapping, open the CSV and validate everything.
@@ -197,15 +197,23 @@ class CopyMapping:
         chunk = source.read(CHUNK_SIZE)
         if isinstance(chunk, bytes):
             binary = CopyMapping._temporary_binary_file()
-            while isinstance(chunk, bytes) and chunk:
-                binary.write(chunk)
-                chunk = source.read(CHUNK_SIZE)
+            try:
+                while isinstance(chunk, bytes) and chunk:
+                    binary.write(chunk)
+                    chunk = source.read(CHUNK_SIZE)
+            except BaseException:
+                binary.close()
+                raise
             copy: typing.TextIO | typing.BinaryIO = binary
         else:
             text = CopyMapping._temporary_text_file()
-            while isinstance(chunk, str) and chunk:
-                text.write(chunk)
-                chunk = source.read(CHUNK_SIZE)
+            try:
+                while isinstance(chunk, str) and chunk:
+                    text.write(chunk)
+                    chunk = source.read(CHUNK_SIZE)
+            except BaseException:
+                text.close()
+                raise
             copy = text
         copy.seek(0)
         # copy() closes what it loads, so close the original here.
