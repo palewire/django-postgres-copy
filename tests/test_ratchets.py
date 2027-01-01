@@ -168,6 +168,12 @@ def test_no_other_config_file_overrides_them():
         if ".venv" not in path.parts
     ]
     assert found == []
+    nested = [
+        path
+        for path in ROOT.rglob("pyproject.toml")
+        if ".venv" not in path.parts and path.parent != ROOT
+    ]
+    assert nested == []
 
 
 def test_coverage_is_enforced_in_ci():
@@ -177,6 +183,8 @@ def test_coverage_is_enforced_in_ci():
     workflow = (ROOT / ".github/workflows/continuous-deployment.yaml").read_text()
     job = workflow.split("\n  coverage:\n", 1)[1].split("\n  test-python:", 1)[0]
     assert "run: make coverage-all\n" in job
+    assert job.count("\n    env:\n") == 1
+    assert job.count("image: postgres:") == 1
     assert "if:" not in job
     assert "continue-on-error" not in job
     assert "needs: [check, coverage, test-python, docs, build]" in workflow
