@@ -75,6 +75,14 @@ class SQLCopyToCompiler(SQLCompiler):
             with_col_aliases: Passed through to `SQLCompiler.setup_query`.
         """
         super().setup_query(with_col_aliases=with_col_aliases)
+        # With psycopg2, GeoDjango selects geometry as raw bytes, which cannot
+        # be loaded back. Select it as the database writes it instead.
+        self.select = [
+            (column, self.compile(column), alias)
+            if hasattr(getattr(column, "output_field", None), "geom_type")
+            else (column, compiled, alias)
+            for column, compiled, alias in self.select
+        ]
         if self.copy_query.copy_to_fields:
             self.select = []
             for field in self.copy_query.copy_to_fields:

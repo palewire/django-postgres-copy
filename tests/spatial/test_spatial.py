@@ -53,22 +53,27 @@ def test_geography_and_empty_values():
     assert Place.objects.get(name="b").spot is None
 
 
-def test_a_single_polygon_needs_converting():
-    """Why a shapefile export can fail to load into a MultiPolygonField."""
-    with pytest.raises(DataError, match="does not match column type"):
-        Place.objects.from_csv(rows(["name", "area"], ["a", f"POLYGON {SQUARE}"]))
-
-
-def test_a_template_accepts_single_and_multiple_polygons():
-    Zone.objects.from_csv(
+def test_a_single_polygon_becomes_a_multipolygon():
+    """PostGIS converts it, so shapefiles that mix the two load as they are."""
+    Place.objects.from_csv(
         rows(
-            ["name", "geom"],
+            ["name", "area"],
             ["one", f"POLYGON {SQUARE}"],
             ["many", f"MULTIPOLYGON ({SQUARE})"],
         )
     )
-    assert [zone.geom.geom_type for zone in Zone.objects.all()] == ["MultiPolygon"] * 2
-    assert {zone.geom.srid for zone in Zone.objects.all()} == {4326}
+    assert [place.area.geom_type for place in Place.objects.all()] == [
+        "MultiPolygon"
+    ] * 2
+
+
+def test_a_template_can_reproject():
+    Zone.objects.from_csv(
+        rows(["name", "geom"], ["a", "POLYGON ((0 0, 0 1000, 1000 1000, 0 0))"])
+    )
+    zone = Zone.objects.get()
+    assert zone.geom.srid == 4326
+    assert 0 < zone.geom.extent[2] < 0.01
 
 
 def test_a_very_large_shape():
@@ -84,7 +89,8 @@ def test_a_very_large_shape():
     assert Zone.objects.get().geom.num_coords == count + 1
 
 
-def test_export_loads_again():
+@pytest.mark.parametrize("fields", [(), ("name", "point", "area")])
+def test_export_loads_again(fields):
     Place.objects.from_csv(
         rows(
             ["name", "point", "area"],
@@ -92,7 +98,7 @@ def test_export_loads_again():
         )
     )
     before = Place.objects.get()
-    exported = Place.objects.to_csv().decode()
+    exported = Place.objects.to_csv(None, *fields).decode()
     Place.objects.all().delete()
     Place.objects.from_csv(io.StringIO(exported))
     after = Place.objects.get()

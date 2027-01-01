@@ -22,6 +22,8 @@ the documentation.
 
 ### Fixed
 
+- With psycopg 2, `to_csv` now writes GeoDjango geometry in a form that can
+  be loaded again.
 - `drop_indexes=True` now also drops and rebuilds the indexes in `Meta.indexes`.
 - `from_csv` called after `using()` or `db_manager()` now loads into that
   database. Before, the rows went to the default database. The `using`

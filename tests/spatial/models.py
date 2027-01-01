@@ -15,7 +15,7 @@ class Place(models.Model):
 
 
 class Zone(models.Model):
-    """Accepts single polygons by converting them on the way in."""
+    """Reads shapes in Web Mercator and stores them as longitude and latitude."""
 
     name = models.CharField(max_length=100)
     geom = models.MultiPolygonField(srid=4326)
@@ -25,4 +25,4 @@ class Zone(models.Model):
         app_label = "spatial"
 
     def copy_geom_template(self):
-        return 'ST_Multi(ST_GeomFromText("%(name)s", 4326))'
+        return 'ST_Multi(ST_Transform(ST_GeomFromText("%(name)s", 3857), 4326))'

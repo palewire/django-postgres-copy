@@ -491,7 +491,9 @@ Geometry fields load like any other. Write each value as [WKT](https://en.wikipe
 Place.objects.from_csv("places.csv", mapping=dict(name="NAME", point="GEOMETRY"))
 ```
 
-Django's `LayerMapping` turns a single polygon into a multipolygon for you, but a CSV load does not. Shapefiles often mix the two, which fails with `Geometry type (Polygon) does not match column type (MultiPolygon)`. Convert them with a [field template](#transforming-data), named after your model field:
+A single polygon loaded into a `MultiPolygonField` is converted to a multipolygon.
+
+If your file uses a different coordinate system from your field, reproject it with a [field template](#transforming-data), named after your model field. This one reads Web Mercator values into a longitude and latitude field:
 
 ```{code-block} python
 class Zone(models.Model):
@@ -499,7 +501,7 @@ class Zone(models.Model):
     objects = CopyManager()
 
     def copy_geom_template(self):
-        return 'ST_Multi(ST_GeomFromText("%(name)s", 4326))'
+        return 'ST_Multi(ST_Transform(ST_GeomFromText("%(name)s", 3857), 4326))'
 ```
 
 ## Export options
