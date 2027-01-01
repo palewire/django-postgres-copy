@@ -17,6 +17,7 @@ from django.db.transaction import TransactionManagementError
 
 from .copy_from import CopyMapping
 from .copy_to import CopyToQuery
+from .quoting import column_list, quote_literal
 
 if typing.TYPE_CHECKING:
     from django.db.models.fields import Field
@@ -345,8 +346,23 @@ class CopyQuerySet(ConstraintQuerySet):
         # Get fields
         query.copy_to_fields = fields
 
+        def literal(value: object) -> str:
+            """Quote an option. COPY TO takes parameters, so `%` is doubled.
+
+            Args:
+                value: The option's value.
+
+            Returns:
+                The quoted string.
+
+            Examples:
+                >>> literal("%")  # doctest: +SKIP
+                "'%%'"
+            """
+            return quote_literal(connections[self.db], value).replace("%", "%%")
+
         # Delimiter
-        query.copy_to_delimiter = f"DELIMITER '{kwargs.get('delimiter', ',')}'"
+        query.copy_to_delimiter = f"DELIMITER {literal(kwargs.get('delimiter', ','))}"
 
         # Header
         with_header = kwargs.get("header", True)
@@ -354,35 +370,34 @@ class CopyQuerySet(ConstraintQuerySet):
 
         # Null string
         null_string = kwargs.get("null")
-        query.copy_to_null_string = f"NULL '{null_string}'" if null_string else ""
+        query.copy_to_null_string = (
+            f"NULL {literal(null_string)}" if null_string else ""
+        )
 
         # Quote character
         quote_char = kwargs.get("quote")
-        query.copy_to_quote_char = f"QUOTE '{quote_char}'" if quote_char else ""
+        query.copy_to_quote_char = f"QUOTE {literal(quote_char)}" if quote_char else ""
 
         # Force quote on columns
         force_quote = kwargs.get("force_quote")
-        if force_quote:
-            # If it's a list of fields, pass them in with commas
-            if isinstance(force_quote, list):
-                columns = ", ".join(column for column in force_quote)
-                query.copy_to_force_quote = f"FORCE QUOTE {columns}"
-            # If it's True or a * force quote everything
-            elif force_quote is True or force_quote == "*":
-                query.copy_to_force_quote = "FORCE QUOTE *"
-            # Otherwise, assume it's a string and pass it through
-            else:
-                query.copy_to_force_quote = f"FORCE QUOTE {force_quote}"
+        if force_quote is True or force_quote == "*":
+            query.copy_to_force_quote = "FORCE QUOTE *"
+        elif force_quote:
+            names = column_list(force_quote)
+            escaped = names.replace("%", "%%")
+            query.copy_to_force_quote = f"FORCE QUOTE {escaped}"
         else:
             query.copy_to_force_quote = ""
 
         # Encoding
         set_encoding = kwargs.get("encoding")
-        query.copy_to_encoding = f"ENCODING '{set_encoding}'" if set_encoding else ""
+        query.copy_to_encoding = (
+            f"ENCODING {literal(set_encoding)}" if set_encoding else ""
+        )
 
         # Escape character
         escape_char = kwargs.get("escape")
-        query.copy_to_escape = f"ESCAPE '{escape_char}'" if escape_char else ""
+        query.copy_to_escape = f"ESCAPE {literal(escape_char)}" if escape_char else ""
 
         # Run the query
         compiler = query.get_compiler(self.db, connection=connection)

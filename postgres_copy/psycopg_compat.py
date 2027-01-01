@@ -109,6 +109,25 @@ try:
                         data = data.tobytes()
                     binary_dest.write(data)
 
+    def match_placeholders(options: str, params: typing.Sequence[object]) -> str:
+        """Write COPY options the way psycopg 3 will read them.
+
+        It only treats `%` specially when there are parameters. The query
+        before the options is left exactly as Django compiled it.
+
+        Args:
+            options: SQL with every `%` doubled.
+            params: The parameters of the whole statement.
+
+        Returns:
+            The options, ready to append to the statement.
+
+        Examples:
+            >>> match_placeholders("NULL '%%'", ())
+            "NULL '%'"
+        """
+        return options if params else options.replace("%%", "%")
+
     def copy_from(cursor: CursorProtocol, sql: str, source: FileObj) -> None:
         """Copy data from a file-like object to the database using psycopg3.
 
@@ -156,6 +175,24 @@ except ImportError:
 
         # Use psycopg2's copy_expert method
         cursor.copy_expert(inlined_sql, destination)
+
+    def match_placeholders(options: str, params: typing.Sequence[object]) -> str:
+        """Write COPY options the way psycopg 2 will read them.
+
+        `copy_to` always fills in parameters, so `%` stays doubled.
+
+        Args:
+            options: SQL with every `%` doubled.
+            params: The parameters of the whole statement.
+
+        Returns:
+            The options unchanged.
+
+        Examples:
+            >>> match_placeholders("NULL '%%'", ())  # doctest: +SKIP
+            "NULL '%%'"
+        """
+        return options
 
     def copy_from(
         cursor: CursorProtocol,
