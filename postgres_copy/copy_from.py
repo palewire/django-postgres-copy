@@ -611,12 +611,7 @@ class CopyMapping:
         for field_name, header in self.mapping.items():
             field = self.get_field(field_name)
             if field is not None and field.column in self.upsert.unique:
-                key = self._select_expression(field_name, header)
-                # Compare as the column does, for example without regard to case.
-                collation = field.db_parameters(self.conn).get("collation")
-                if collation is not None:
-                    key = f"({key}) COLLATE {quote_name(str(collation))}"
-                keys.append(key)
+                keys.append(self._insert_expression(field_name, header))
         # A null from `static_mapping` means no row can match another.
         blank = any(
             value is None
@@ -672,6 +667,31 @@ class CopyMapping:
                 string = template % {"name": escape_name(header)}
         return str(string)
 
+    def _insert_expression(self, field_name: str, header: str) -> str:
+        """Write the value to insert, comparing upsert keys as the column does.
+
+        The temporary table holds plain text, so a key needs the column's
+        collation to be sorted and matched the way the real table would.
+
+        Args:
+            field_name: The model field.
+            header: The CSV column.
+
+        Returns:
+            The SQL expression.
+
+        Examples:
+            >>> mapping._insert_expression("name", "NAME")  # doctest: +SKIP
+        """
+        expression = self._select_expression(field_name, header)
+        field = self.get_field(field_name)
+        if self.upsert is None or field is None:
+            return expression
+        collation = field.db_parameters(self.conn).get("collation")
+        if field.column not in self.upsert.unique or collation is None:
+            return expression
+        return f"({expression}) COLLATE {quote_name(str(collation))}"
+
     def prep_insert(self) -> str:
         """Create an INSERT statement for the temporary table's data.
 
@@ -715,7 +735,7 @@ class CopyMapping:
         #
 
         temp_fields = [
-            self._select_expression(field_name, header)
+            self._insert_expression(field_name, header)
             for field_name, header in self.mapping.items()
         ]
 

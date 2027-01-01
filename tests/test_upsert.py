@@ -406,3 +406,19 @@ def test_an_unrelated_rule_does_not_make_blank_keys_equal():
             ignore_unchanged=True,
         )
     assert count == 2
+
+
+def test_rows_are_sorted_by_the_columns_collation():
+    """ "C" puts capitals first, unlike the database's default."""
+    field = Handle._meta.get_field("login")
+    with mock.patch.object(field, "db_collation", "C"):
+        Handle.objects.from_csv(
+            io.StringIO("login,name\na,x\nB,y\n"),
+            update_conflicts=True,
+            unique_fields=["login"],
+            update_fields=["name"],
+        )
+    assert list(Handle.objects.order_by("id").values_list("login", flat=True)) == [
+        "B",
+        "a",
+    ]
