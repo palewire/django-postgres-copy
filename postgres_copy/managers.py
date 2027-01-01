@@ -116,13 +116,14 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
             columns: The database column names, in order.
 
         Returns:
-            True if it is there. Indexes listed in `Meta.indexes` do not count,
-            because they are never dropped.
+            True if it is there. Anything listed in `Meta.indexes` or
+            `Meta.constraints` does not count, because it is never dropped.
 
         Examples:
             >>> queryset.exists_in_database("unique", ["name"])  # doctest: +SKIP
         """
-        declared = {index.name for index in self.model._meta.indexes}
+        meta = self.model._meta
+        declared = {item.name for item in [*meta.indexes, *meta.constraints]}
         with self.schema_connection.cursor() as cursor:
             found = self.schema_connection.introspection.get_constraints(
                 cursor, self.model._meta.db_table

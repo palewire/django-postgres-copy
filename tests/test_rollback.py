@@ -1,6 +1,7 @@
 """A failed load must leave the table, its rules and its indexes as they were."""
 
 import io
+from unittest import mock
 
 import pytest
 from django.db import IntegrityError, connections, models, transaction
@@ -137,3 +138,22 @@ def test_foreign_keys_with_one_drop_option(alias, dropped, model, columns):
     )
     assert schema(alias, model) == before
     assert model.objects.using(alias).count() == 1
+
+
+def test_conditional_rule_is_not_mistaken_for_unique_together():
+    """A partial unique index on the same columns does not stand in for it."""
+    partial = models.UniqueConstraint(
+        fields=["name", "number"],
+        condition=models.Q(number__gt=100),
+        name="partial_name_number",
+    )
+    with connections["default"].schema_editor() as editor:
+        editor.add_constraint(MockObject, partial)
+    try:
+        with mock.patch.object(MockObject._meta, "constraints", [partial]):
+            before = schema("default")
+            MockObject.objects.from_csv(io.StringIO(ONE_ROW), MAPPING)
+            assert schema("default") == before
+    finally:
+        with connections["default"].schema_editor() as editor:
+            editor.remove_constraint(MockObject, partial)
