@@ -118,3 +118,12 @@ def test_restoring_on_its_own_adds_what_is_missing():
     Indexed.objects.all().drop_indexes()
     Indexed.objects.all().restore_indexes()
     assert definitions() == before
+
+
+def test_dropping_twice_still_restores_everything():
+    before = definitions()
+    queryset = Indexed.objects.all()
+    queryset.drop_indexes()
+    queryset.drop_indexes()
+    queryset.restore_indexes()
+    assert definitions() == before

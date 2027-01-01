@@ -219,7 +219,9 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
 
             # Remove the indexes declared in Meta.indexes
             present = self.index_names()
-            self.dropped_indexes = set()
+            # Kept until restored, so dropping twice forgets nothing.
+            if self.dropped_indexes is None:
+                self.dropped_indexes = set()
             for index in self.model._meta.indexes:
                 if index.name in present:
                     logger.debug("Dropping index %s", index.name)
@@ -280,6 +282,7 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
                 if wanted and index.name not in present:
                     logger.debug("Restoring index %s", index.name)
                     self.restore_schema(schema_editor, "add_index", (self.model, index))
+            self.dropped_indexes = None
 
 
 class CopyQuerySet(ConstraintQuerySet):
