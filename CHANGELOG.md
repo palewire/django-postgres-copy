@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- Fix SQL injection through the column headers of an imported CSV file, and
+  through the options of `from_csv` and `to_csv`. Upgrade if you load files
+  from people you do not trust, or pass their input as options.
+
 ### Fixed
 
 - Loading from a stream that cannot rewind, such as a network response, no

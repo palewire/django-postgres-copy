@@ -86,7 +86,10 @@ try:
         is_text = isinstance(destination, TextIOBase)
 
         # Use the psycopg3 copy context manager
-        with cursor.copy(sql, params) as copy:
+        # psycopg 3 leaves `%%` alone when there are no parameters, so apply the
+        # same escaping rules either way.
+        statement, values = (sql, params) if params else (sql % (), None)
+        with cursor.copy(statement, values) as copy:
             # Read data in chunks until there's no more
             while True:
                 data = copy.read()

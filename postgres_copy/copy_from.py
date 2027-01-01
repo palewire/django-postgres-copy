@@ -17,9 +17,7 @@ from django.db.backends.utils import CursorWrapper
 from django.db.models import Field, Model
 
 from .psycopg_compat import CursorProtocol, copy_from
-
-if typing.TYPE_CHECKING:
-    from django.db.backends.postgresql.operations import DatabaseOperations
+from .quoting import escape_name, quote_literal, quote_name
 
 logger = logging.getLogger(__name__)
 
@@ -433,14 +431,14 @@ class CopyMapping:
         Returns:
             SQL that can be run.
         """
-        sql = """CREATE TEMPORARY TABLE "%(table_name)s" (%(field_list)s);"""
-        options = {"table_name": self.temp_table_name}
+        sql = """CREATE TEMPORARY TABLE %(table_name)s (%(field_list)s);"""
+        options = {"table_name": quote_name(self.temp_table_name)}
         field_list = []
 
         # Loop through all the fields and CSV headers together
         for header in self.headers:
             # Format the SQL create statement
-            string = f'"{header}" text'
+            string = f"{quote_name(header)} text"
 
             # Add the string to the list
             field_list.append(string)
@@ -476,29 +474,34 @@ class CopyMapping:
             SQL that can be run.
         """
         sql = """
-            COPY "%(db_table)s" (%(header_list)s)
+            COPY %(db_table)s (%(header_list)s)
             FROM STDIN
             WITH CSV HEADER %(extra_options)s;
         """
         options = {
-            "db_table": self.temp_table_name,
+            "db_table": quote_name(self.temp_table_name),
             "extra_options": "",
-            "header_list": ", ".join([f'"{h}"' for h in self.headers]),
+            "header_list": ", ".join([quote_name(h) for h in self.headers]),
         }
+        # Every value is quoted by the driver and every name is escaped.
         if bool(self.quote_character):
-            options["extra_options"] += f" QUOTE '{self.quote_character}'"
+            quote = quote_literal(self.conn, self.quote_character)
+            options["extra_options"] += f" QUOTE {quote}"
         if self.delimiter:
-            options["extra_options"] += f" DELIMITER '{self.delimiter}'"
+            delimiter = quote_literal(self.conn, self.delimiter)
+            options["extra_options"] += f" DELIMITER {delimiter}"
         if self.null is not None:
-            options["extra_options"] += f" NULL '{self.null}'"
+            null = quote_literal(self.conn, self.null)
+            options["extra_options"] += f" NULL {null}"
         if self.force_not_null is not None:
-            force_not_null = ",".join(f'"{s}"' for s in self.force_not_null)
+            force_not_null = ",".join(quote_name(s) for s in self.force_not_null)
             options["extra_options"] += f" FORCE NOT NULL {force_not_null}"
         if self.force_null is not None:
-            force_null = ",".join(f'"{s}"' for s in self.force_null)
+            force_null = ",".join(quote_name(s) for s in self.force_null)
             options["extra_options"] += f" FORCE NULL {force_null}"
         if bool(self.encoding):
-            options["extra_options"] += f" ENCODING '{self.encoding}'"
+            encoding = quote_literal(self.conn, self.encoding)
+            options["extra_options"] += f" ENCODING {encoding}"
         return sql % options
 
     def pre_copy(self, cursor: CursorWrapper) -> None:
@@ -571,11 +574,11 @@ class CopyMapping:
         sql = """
             INSERT INTO "%(model_table)s" (%(model_fields)s) (
             SELECT %(temp_fields)s
-            FROM "%(temp_table)s")%(insert_suffix)s
+            FROM %(temp_table)s)%(insert_suffix)s
         """
         options = {
             "model_table": self.model._meta.db_table,
-            "temp_table": self.temp_table_name,
+            "temp_table": quote_name(self.temp_table_name),
             "insert_suffix": self.insert_suffix(),
         }
 
@@ -610,19 +613,20 @@ class CopyMapping:
                     field_type = "integer"
 
                 # Format the SQL
-                string = f'cast("{header}" as {field_type})'
+                string = f"cast({quote_name(header)} as {field_type})"
 
                 # Apply a datatype template override, if it exists
                 if hasattr(field, "copy_template"):
+                    # Templates put the name between their own double quotes.
                     string = typing.cast("TemplatedField", field).copy_template % {
-                        "name": header
+                        "name": escape_name(header)
                     }
 
                 # Apply a field specific template override, if it exists
                 template_method = f"copy_{field.name}_template"
                 if hasattr(self.model, template_method):
                     template = getattr(self.model(), template_method)()
-                    string = template % {"name": header}
+                    string = template % {"name": escape_name(header)}
 
             # Add field to list
             temp_fields.append(string)
@@ -630,8 +634,7 @@ class CopyMapping:
         # Tack on static fields
         for v in self.static_mapping.values():
             # The database driver quotes the value, so it stays plain text.
-            ops = typing.cast("DatabaseOperations", self.conn.ops)
-            temp_fields.append("NULL" if v is None else ops.compose_sql("%s", [str(v)]))
+            temp_fields.append("NULL" if v is None else quote_literal(self.conn, v))
 
         # Join it all together
         options["temp_fields"] = ", ".join(temp_fields)
@@ -691,7 +694,7 @@ class CopyMapping:
         Returns:
             SQL that can be run.
         """
-        return f'DROP TABLE IF EXISTS "{self.temp_table_name}";'
+        return f"DROP TABLE IF EXISTS {quote_name(self.temp_table_name)};"
 
     def drop(self, cursor: CursorWrapper) -> None:
         """Generate and run the DROP command for the temp table.
