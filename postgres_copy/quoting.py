@@ -10,6 +10,8 @@ if typing.TYPE_CHECKING:
 
 PLAIN_NAME = re.compile(r"[^\W\d]\w*")
 QUOTED_NAME = re.compile(r'"(?:[^"]|"")+"')
+# One item of a comma-separated list. Commas inside double quotes do not split.
+LIST_ITEM = re.compile(r'(?:"(?:[^"]|"")*"|[^,])+')
 
 
 def escape_name(name: str) -> str:
@@ -61,7 +63,7 @@ def column_list(columns: object) -> str:
         'NAME, "Dt"'
     """
     if isinstance(columns, str):
-        names: list[object] = list(columns.split(","))
+        names: list[object] = list(LIST_ITEM.findall(columns))
     elif isinstance(columns, typing.Iterable):
         names = list(columns)
     else:

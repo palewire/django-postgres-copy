@@ -5,7 +5,8 @@ import functools
 import io
 
 import pytest
-from django.db import connection
+from django.db import connection, transaction
+from django.db.models import F
 
 from postgres_copy.quoting import column_list
 
@@ -17,13 +18,13 @@ MAPPING = {"name": "NAME", "number": "NUMBER"}
 ROWS = "NAME,NUMBER\nben,1\n"
 NO_DROPS = {"drop_constraints": False, "drop_indexes": False}
 ATTACKS = [
-    "x'; DROP TABLE victim; --",
-    'x" text); DROP TABLE victim; --',
-    "x'); DROP TABLE victim; --",
-    'x"); DROP TABLE victim; --',
-    "x\\'; DROP TABLE victim; --",
-    "NAME; DROP TABLE victim; --",
-    'NAME" FROM STDIN; DROP TABLE victim; --',
+    "x'; SELECT nextval($$victim$$); --",
+    'x" text); SELECT nextval($$victim$$); --',
+    "x'); SELECT nextval($$victim$$); --",
+    'x"); SELECT nextval($$victim$$); --',
+    "x\\'; SELECT nextval($$victim$$); --",
+    "NAME; SELECT nextval($$victim$$); --",
+    'NAME" FROM STDIN; SELECT nextval($$victim$$); --',
 ]
 IMPORT_OPTIONS = [
     "delimiter",
@@ -39,24 +40,28 @@ EXPORT_OPTIONS = ["delimiter", "null", "quote", "escape", "encoding", "force_quo
 
 @pytest.fixture(autouse=True)
 def victim():
-    """A table an attacker would try to drop."""
+    """A sequence an attacker would try to advance.
+
+    A sequence keeps its new value even when the transaction rolls back, so a
+    later failure cannot hide that injected SQL ran.
+    """
     with connection.cursor() as cursor:
-        cursor.execute("CREATE TABLE victim (x int)")
+        cursor.execute("CREATE SEQUENCE victim")
     yield
     with connection.cursor() as cursor:
-        cursor.execute("DROP TABLE IF EXISTS victim")
+        cursor.execute("DROP SEQUENCE IF EXISTS victim")
 
 
 def survived() -> bool:
-    """Check the table is still there, on a fresh connection.
+    """Check nothing advanced the sequence, on a fresh connection.
 
     Returns:
-        True if it is.
+        True if nothing did.
     """
     connection.close()
     with connection.cursor() as cursor:
-        cursor.execute("SELECT to_regclass('victim') IS NOT NULL")
-        return cursor.fetchone()[0]
+        cursor.execute("SELECT is_called FROM victim")
+        return not cursor.fetchone()[0]
 
 
 def attempt(action) -> None:
@@ -144,3 +149,34 @@ def test_export_with_a_filter_and_a_percent_option():
     MockObject.objects.create(name="ben", number=1)
     query = MockObject.objects.filter(name__contains="e")
     assert b"ben%1" in query.to_csv(None, "name", "number", delimiter="%")
+
+
+def test_rollback_cannot_hide_a_run():
+    with contextlib.suppress(ZeroDivisionError), transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT nextval($$victim$$)")
+        raise ZeroDivisionError
+    assert not survived()
+
+
+def test_percent_in_the_query_and_in_an_option():
+    """A `%` in a column alias is left alone when there are no parameters."""
+    psycopg_compat = pytest.importorskip("psycopg")
+    assert psycopg_compat
+    MockObject.objects.create(name="ben", number=1)
+    query = MockObject.objects.annotate(**{"rate%s": F("number")})
+    out = query.to_csv(None, "name", "rate%s", delimiter="%")
+    assert out.splitlines()[0] == b'name%"rate%s"'
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        ('"last,name"', '"last,name"'),
+        ('name, "a,b",c', 'name, "a,b", c'),
+        ('"a""b,c"', '"a""b,c"'),
+        ('"open,name', '"""open", name'),
+    ],
+)
+def test_force_quote_keeps_commas_inside_quotes(given, expected):
+    assert column_list(given) == expected

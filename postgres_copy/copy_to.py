@@ -9,7 +9,7 @@ from django.db import DEFAULT_DB_ALIAS, connections
 from django.db.models.sql.compiler import SQLCompiler
 from django.db.models.sql.query import Query
 
-from .psycopg_compat import copy_to
+from .psycopg_compat import copy_to, match_placeholders
 
 if typing.TYPE_CHECKING:
     from django.db.backends.base.base import BaseDatabaseWrapper
@@ -114,7 +114,9 @@ class SQLCopyToCompiler(SQLCompiler):
             select_sql = self.as_sql()[0]
             # then the COPY TO query
             copy_to_sql = (
-                f"COPY ({select_sql}) TO STDOUT {self.copy_query.copy_to_delimiter} CSV"
+                f"COPY ({select_sql}) TO STDOUT "
+                + match_placeholders(self.copy_query.copy_to_delimiter, params)
+                + " CSV"
             )
             # Optional extras
             options_list = [
@@ -127,7 +129,7 @@ class SQLCopyToCompiler(SQLCompiler):
             ]
             options_sql = " ".join([o for o in options_list if o]).strip()
             if options_sql:
-                copy_to_sql = copy_to_sql + " " + options_sql
+                copy_to_sql += " " + match_placeholders(options_sql, params)
             # then execute
             logger.debug(copy_to_sql)
 
