@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.10.1] - 2027-01-01
+
+### Fixed
+
+- With psycopg 2, `to_csv` on a filtered query now handles any text. Before,
+  filtering on a value such as "björn" exported no rows without an error, and
+  values outside Latin-1 raised `UnicodeEncodeError`.
+
 ## [2.10.0] - 2027-01-01
 
 ### Security
@@ -71,6 +79,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Pin GitHub Actions to current releases, run them with read-only permissions,
   and add CodeQL and OpenSSF Scorecard scans.
 
-[Unreleased]: https://github.com/palewire/django-postgres-copy/compare/2.10.0...HEAD
+[Unreleased]: https://github.com/palewire/django-postgres-copy/compare/2.10.1...HEAD
+[2.10.1]: https://github.com/palewire/django-postgres-copy/compare/2.10.0...2.10.1
 [2.10.0]: https://github.com/palewire/django-postgres-copy/compare/2.9.0...2.10.0
 [2.9.0]: https://github.com/palewire/django-postgres-copy/compare/2.8.0...2.9.0
