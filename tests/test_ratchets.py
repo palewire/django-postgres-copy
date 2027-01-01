@@ -20,7 +20,7 @@ RECIPE = [
     "\t$(RUN) pytest --cov=postgres_copy --cov-branch --cov-append --cov-report= --cov-fail-under=0",
     "\t$(RUN) coverage report",
 ]
-SOURCE = "".join(p.read_text() for p in sorted((ROOT / "postgres_copy").glob("*.py")))
+SOURCE = "".join(p.read_text() for p in sorted((ROOT / "postgres_copy").rglob("*.py")))
 
 
 # The exact tool settings. A change to pyproject.toml must be repeated here.
