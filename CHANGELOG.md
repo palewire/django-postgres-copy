@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+**Breaking:** `from_csv` no longer drops constraints and indexes by default.
+If you fill empty or nearly empty tables, loads will be slower until you pass
+`drop_constraints=True, drop_indexes=True`. See "Speeding up large loads" in
+the documentation.
+
 ### Added
 
 - `from_csv` can update rows that already exist, with `update_conflicts`,
@@ -20,8 +25,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- With `ignore_conflicts`, constraints and indexes are no longer dropped unless
-  you ask. Dropping them removed the rule that detects the conflict.
+- `from_csv` leaves constraints and indexes in place unless you ask to drop
+  them. A load now works inside a transaction block by default.
 
 ## [2.10.1] - 2027-01-01
 

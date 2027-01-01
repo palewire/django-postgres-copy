@@ -361,7 +361,9 @@ class PostgresCopyFromTest(BaseTest):
             try:
                 f = pathlib.Path(self.name_path).open()
                 MockObject.objects.from_csv(
-                    f, dict(name="NAME", number="NUMBER", dt="DATE")
+                    f,
+                    dict(name="NAME", number="NUMBER", dt="DATE"),
+                    drop_constraints=True,
                 )
                 self.fail("Expected TransactionManagementError.")
             except TransactionManagementError:

@@ -248,40 +248,24 @@ class Upsert:
         return f"{sql};"
 
 
-def drop_choices(
-    drop_constraints: bool | None,
-    drop_indexes: bool | None,
-    options: typing.Mapping[str, object],
-) -> tuple[bool, bool]:
-    """Decide what a load should drop.
-
-    Handling conflicts relies on the unique rules staying in place, so nothing
-    is dropped unless asked for. Updating cannot work without them at all.
+def check_drop_options(
+    drop_constraints: bool, drop_indexes: bool, options: typing.Mapping[str, object]
+) -> None:
+    """Refuse to drop the rules an upsert depends on.
 
     Args:
-        drop_constraints: The caller's choice, or None for the default.
-        drop_indexes: The caller's choice, or None for the default.
+        drop_constraints: Whether the load should drop constraints.
+        drop_indexes: Whether the load should drop indexes.
         options: The other options given to the load.
-
-    Returns:
-        Whether to drop constraints, and whether to drop indexes.
 
     Raises:
         ValueError: If dropping is requested together with updating.
 
     Examples:
-        >>> drop_choices(None, None, {"ignore_conflicts": True})
-        (False, False)
+        >>> check_drop_options(False, False, {"update_conflicts": True})
     """
-    if options.get("update_conflicts") and (
-        bool(drop_constraints) or bool(drop_indexes)
-    ):
+    if bool(options.get("update_conflicts")) and (drop_constraints or drop_indexes):
         raise ValueError(
             "update_conflicts cannot be combined with drop_constraints=True "
             "or drop_indexes=True."
         )
-    default = not (options.get("update_conflicts") or options.get("ignore_conflicts"))
-    return (
-        default if drop_constraints is None else drop_constraints,
-        default if drop_indexes is None else drop_indexes,
-    )

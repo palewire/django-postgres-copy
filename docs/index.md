@@ -155,7 +155,7 @@ Person.objects.annotate(name_count=Count("name")).to_csv("/path/to/my/export.csv
 
 The `from_csv` manager method has the following arguments and keywords options. Returns the number of records added.
 
-```{method} from_csv(csv_path_or_obj[, mapping=None, drop_constraints=True, drop_indexes=True, using=None, delimiter=',', null=None, force_not_null=None, force_null=None, encoding=None, static_mapping=None, temp_table_name=None])
+```{method} from_csv(csv_path_or_obj[, mapping=None, drop_constraints=False, drop_indexes=False, using=None, delimiter=',', null=None, force_not_null=None, force_null=None, encoding=None, static_mapping=None, temp_table_name=None])
 ```
 
 | Argument | Description |
@@ -165,8 +165,8 @@ The `from_csv` manager method has the following arguments and keywords options. 
 | Keyword Argument | Description |
 |----|----|
 | `mapping` | A (optional) dictionary: keys are strings corresponding to the model field, and values correspond to string field names for the CSV header. If not informed, the mapping is generated based on the CSV file header. |
-| `drop_constraints` | Whether to drop constraints on the table and fields before loading and restore them afterward, to boost speed. Default is True, or False with `ignore_conflicts` or `update_conflicts`. It cannot be True with `update_conflicts`. |
-| `drop_indexes` | Whether to drop indexes on the table and fields before loading and restore them afterward, to boost speed. Default is True, or False with `ignore_conflicts` or `update_conflicts`. It cannot be True with `update_conflicts`. |
+| `drop_constraints` | Specify True to drop constraints before loading and restore them afterward. It can speed up large loads. See [Speeding up large loads](#speeding-up-large-loads). The default is False, and it cannot be True with `update_conflicts`. |
+| `drop_indexes` | Specify True to drop indexes before loading and restore them afterward. It can speed up large loads. See [Speeding up large loads](#speeding-up-large-loads). The default is False, and it cannot be True with `update_conflicts`. |
 | `delimiter` | The character that separates values in the data file. By default it is ",". This must be a single one-byte character. |
 | `quote_character` | Specifies the quoting character to be used when a data value is quoted. The default is double-quote. This must be a single one-byte character. |
 | `null` | Specifies the string that represents a null value. The default is an unquoted empty string. This must be a single one-byte character. |
@@ -183,6 +183,32 @@ The `from_csv` manager method has the following arguments and keywords options. 
 | `temp_table_name` | Set the name of the temporary database table name used to stage data during import. If not provided, a name will be generated on the fly. The generated name is not guaranteed to be unique, which could negatively impact parallel import operations. |
 
 The whole load runs in one transaction. If it fails, for instance on a duplicate value, the error is raised and the table keeps its old rows, constraints and indexes. While constraints or indexes are dropped, other queries on the table wait until the load finishes.
+
+### Speeding up large loads
+
+By default, a load leaves your table's constraints and indexes in place. For a large load you can drop them first and rebuild them afterward, which is often much faster.
+
+```{code-block} python
+Person.objects.from_csv("people.csv", drop_constraints=True, drop_indexes=True)
+```
+
+**Turn it on** when you are filling an empty table with many rows, or adding more than roughly a tenth of what is already there. **Leave it off** for smaller additions, because rebuilding covers the whole table.
+
+Seconds taken on one test table with a foreign key, two indexed fields and a `unique_together`, on PostgreSQL 18:
+
+| Rows already there | Rows loaded | Off | On |
+|----|----|----|----|
+| 0 | 1,000 | 0.02 | 0.05 |
+| 0 | 40,000 | 0.73 | 0.36 |
+| 0 | 5,000,000 | 129 | 28 |
+| 100,000 | 1,000 | 0.03 | 0.67 |
+| 100,000 | 1,000,000 | 21 | 7 |
+| 1,000,000 | 40,000 | 0.9 | 4.2 |
+| 10,000,000 | 1,000 | 0.06 | 31 |
+| 10,000,000 | 1,000,000 | 41 | 35 |
+| 10,000,000 | 5,000,000 | 199 | 58 |
+
+Your results will depend on your tables and server. Only rules set by `unique_together`, relations and `db_index` are dropped, not those in `Meta.indexes` or `Meta.constraints`. While they are dropped, other queries on the table wait until the load finishes, and the load cannot run inside a transaction block.
 
 ### Loading only some columns
 
