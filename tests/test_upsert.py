@@ -8,7 +8,7 @@ from django.db import Error, connections, transaction
 
 from postgres_copy import CopyMapping
 
-from .models import Member, MockObject, Pair
+from .models import Excluded, Member, MockObject, NullKey, Pair
 
 pytestmark = pytest.mark.django_db(transaction=True, databases=["default", "other"])
 
@@ -239,3 +239,117 @@ def test_ignore_conflicts_works_with_the_default_options():
             io.StringIO("NAME,NUMBER\nben,1\n"), mapping, ignore_conflicts=True
         )
     assert MockObject.objects.count() == 1
+
+
+@pytest.mark.parametrize("ignore_unchanged", [False, True])
+@pytest.mark.parametrize(
+    "rows",
+    [("a,Ann,1", "a,Ann,1"), ("a,Ann,1", "a,Zed,2"), ("n,New,1", "n,New,1")],
+    ids=["unchanged-twice", "unchanged-then-changed", "new-twice"],
+)
+def test_repeated_keys_are_refused_however_they_compare(rows, ignore_unchanged):
+    load("a,Ann,1")
+    with pytest.raises(Error, match="second time"):
+        load(*rows, ignore_unchanged=ignore_unchanged)
+    assert stored() == [("a", "Ann", 1)]
+
+
+def test_repeats_are_judged_after_templates():
+    """`ben` and `BEN` become the same name before they are compared."""
+    with pytest.raises(Error, match="second time"):
+        MockObject.objects.from_csv(
+            io.StringIO("NAME,NUMBER\nben,1\nBEN,1\n"),
+            {"name": "NAME", "number": "NUMBER"},
+            update_conflicts=True,
+            unique_fields=["name", "number"],
+            update_fields=["number"],
+            ignore_unchanged=True,
+        )
+    assert MockObject.objects.count() == 0
+
+
+def test_blank_keys_may_repeat():
+    """Nulls do not match each other, so these are two different rows."""
+    mapping = {"name": "NAME", "number": "NUMBER"}
+    count = MockObject.objects.from_csv(
+        io.StringIO("NAME,NUMBER\nben,\nben,\n"),
+        mapping,
+        update_conflicts=True,
+        unique_fields=["name", "number"],
+        update_fields=["number"],
+        ignore_unchanged=True,
+    )
+    assert count == 2
+
+
+def test_blank_keys_may_not_repeat_when_the_rule_treats_them_as_equal():
+    with pytest.raises(Error, match="second time"):
+        NullKey.objects.from_csv(
+            io.StringIO("code,name\n,a\n,a\n"),
+            update_conflicts=True,
+            unique_fields=["code"],
+            update_fields=["name"],
+            ignore_unchanged=True,
+        )
+    assert NullKey.objects.count() == 0
+
+
+@pytest.mark.parametrize("ignore_unchanged", [False, True])
+@pytest.mark.parametrize(
+    ("columns", "static"),
+    [
+        ("right,label\n2,new\n", {"left": "1"}),
+        ("label\nnew\n", {"left": "1", "right": "2"}),
+    ],
+    ids=["one-static-key", "all-static-keys"],
+)
+def test_number_keys_from_static_mapping(columns, static, ignore_unchanged):
+    Pair.objects.create(left=1, right=2, label="old")
+    Pair.objects.from_csv(
+        io.StringIO(columns),
+        static_mapping=static,
+        update_conflicts=True,
+        unique_fields=["pk"],
+        update_fields=["label"],
+        ignore_unchanged=ignore_unchanged,
+    )
+    assert list(Pair.objects.values_list("label", flat=True)) == ["new"]
+
+
+def test_repeated_static_keys_are_refused():
+    with pytest.raises(Error, match="second time"):
+        Pair.objects.from_csv(
+            io.StringIO("label\nx\nx\n"),
+            static_mapping={"left": "1", "right": "2"},
+            update_conflicts=True,
+            unique_fields=["pk"],
+            update_fields=["label"],
+            ignore_unchanged=True,
+        )
+    assert Pair.objects.count() == 0
+
+
+def test_blank_static_key_never_repeats():
+    count = MockObject.objects.from_csv(
+        io.StringIO("NAME\nben\nben\n"),
+        {"name": "NAME"},
+        static_mapping={"number": None},
+        update_conflicts=True,
+        unique_fields=["name", "number"],
+        update_fields=["name"],
+        ignore_unchanged=True,
+    )
+    assert count == 2
+
+
+@pytest.mark.parametrize("ignore_unchanged", [False, True])
+def test_table_named_excluded(ignore_unchanged):
+    Excluded.objects.create(email="a", name="old")
+    Excluded.objects.from_csv(
+        io.StringIO("email,name\na,new\n"),
+        update_conflicts=True,
+        unique_fields=["email"],
+        update_fields=["name"],
+        ignore_unchanged=ignore_unchanged,
+    )
+    assert Excluded.objects.get().name == "new"

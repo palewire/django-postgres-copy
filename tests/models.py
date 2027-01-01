@@ -164,3 +164,31 @@ class Pair(models.Model):
 
     class Meta:
         app_label = "tests"
+
+
+class Excluded(models.Model):
+    """A table name that collides with PostgreSQL's EXCLUDED row."""
+
+    email = models.CharField(max_length=100, unique=True)
+    name = models.CharField(max_length=100)
+    objects = CopyManager()
+
+    class Meta:
+        app_label = "tests"
+        db_table = "excluded"
+
+
+class NullKey(models.Model):
+    """Nulls count as equal in this unique rule."""
+
+    code = models.CharField(max_length=10, null=True)
+    name = models.CharField(max_length=100)
+    objects = CopyManager()
+
+    class Meta:
+        app_label = "tests"
+        constraints = (
+            models.UniqueConstraint(
+                fields=["code"], name="null_key_code", nulls_distinct=False
+            ),
+        )

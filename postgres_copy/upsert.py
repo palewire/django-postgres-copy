@@ -3,9 +3,13 @@
 import dataclasses
 import typing
 
-from django.db.models import Field, Model
+from django.db.models import Field, Model, UniqueConstraint
 
 from .quoting import quote_name
+
+# The name the table being inserted into goes by, so that a table called
+# "excluded" is not mistaken for PostgreSQL's EXCLUDED row.
+TARGET = "upsert_target"
 
 
 class ConflictOptions(typing.TypedDict, total=False):
@@ -25,11 +29,13 @@ class Upsert:
         unique: The columns that identify an existing row.
         update: The columns to overwrite on that row.
         ignore_unchanged: Whether to leave identical rows untouched.
+        nulls_match: Whether a unique rule treats two nulls as equal.
     """
 
     unique: tuple[str, ...]
     update: tuple[str, ...]
     ignore_unchanged: bool = False
+    nulls_match: bool = False
 
     @classmethod
     def from_options(
@@ -102,6 +108,10 @@ class Upsert:
             tuple(str(field.column) for field in unique),
             tuple(str(field.column) for field in update),
             ignore_unchanged,
+            any(
+                isinstance(rule, UniqueConstraint) and rule.nulls_distinct is False
+                for rule in model._meta.constraints
+            ),
         )
 
     @staticmethod
@@ -140,33 +150,71 @@ class Upsert:
             fields.append(field)
         return fields
 
-    def order_by(self, columns: typing.Sequence[str]) -> str:
+    def order_by(
+        self, columns: typing.Sequence[str], from_csv: typing.Collection[str]
+    ) -> str:
         """Sort incoming rows, so that concurrent loads lock rows in one order.
+
+        Values from `static_mapping` are the same on every row, so they are
+        left out.
 
         Args:
             columns: The columns being inserted, in the order they are selected.
+            from_csv: The columns whose values come from the file.
 
         Returns:
-            An ORDER BY clause using positions.
+            An ORDER BY clause using positions, or nothing.
 
         Examples:
-            >>> Upsert(("b",), ("a",)).order_by(["a", "b"])
+            >>> Upsert(("b",), ("a",)).order_by(["a", "b"], ["a", "b"])
             ' ORDER BY 2'
         """
-        positions = [str(columns.index(column) + 1) for column in self.unique]
-        return f" ORDER BY {', '.join(positions)}"
+        positions = [
+            str(columns.index(column) + 1)
+            for column in self.unique
+            if column in from_csv
+        ]
+        return f" ORDER BY {', '.join(positions)}" if len(positions) > 0 else ""
 
-    def suffix(self, table: str) -> str:
-        """Write the ON CONFLICT clause.
+    def repeats_query(self, table: str, keys: typing.Sequence[str]) -> str:
+        """Find a key that the file holds more than once.
+
+        PostgreSQL reports this itself, except for rows that `ignore_unchanged`
+        skips.
 
         Args:
-            table: The table being inserted into.
+            table: The quoted table holding the file.
+            keys: The expressions for the unique columns read from the file.
+
+        Returns:
+            A query that returns a row if a key repeats.
+
+        Examples:
+            >>> Upsert(("a",), ("b",)).repeats_query('"t"', ['"a"'])
+            'SELECT 1 FROM "t" WHERE ("a") IS NOT NULL GROUP BY "a" HAVING count(*) > 1 LIMIT 1'
+        """
+        # Written like the library's other statements: a fixed template, filled
+        # with a table name and expressions the caller has already quoted.
+        template = (
+            "SELECT 1 FROM %(table)s%(where)s%(group)s HAVING count(*) > 1 LIMIT 1"
+        )
+        where = group = ""
+        if len(keys) > 0:
+            # Nulls never match each other, unless the rule says they do.
+            if not self.nulls_match:
+                present = " AND ".join(f"({key}) IS NOT NULL" for key in keys)
+                where = f" WHERE {present}"
+            group = f" GROUP BY {', '.join(keys)}"
+        return template % {"table": table, "where": where, "group": group}
+
+    def suffix(self) -> str:
+        """Write the ON CONFLICT clause.
 
         Returns:
             The SQL, ending with a semicolon.
 
         Examples:
-            >>> Upsert(("id",), ("name",)).suffix("t")
+            >>> Upsert(("id",), ("name",)).suffix()
             ' ON CONFLICT ("id") DO UPDATE SET "name" = EXCLUDED."name";'
         """
         target = ", ".join(quote_name(column) for column in self.unique)
@@ -174,7 +222,7 @@ class Upsert:
         values = ", ".join(f"{column} = EXCLUDED.{column}" for column in updates)
         sql = f" ON CONFLICT ({target}) DO UPDATE SET {values}"
         if self.ignore_unchanged:
-            old = ", ".join(f'"{table}".{column}' for column in updates)
+            old = ", ".join(f"{TARGET}.{column}" for column in updates)
             new = ", ".join(f"EXCLUDED.{column}" for column in updates)
             sql += f" WHERE ({old}) IS DISTINCT FROM ({new})"
         return f"{sql};"
