@@ -15,7 +15,7 @@ Install it with a database driver, either psycopg 3 or psycopg 2.
 pip install "django-postgres-copy[psycopg]"
 ```
 
-Supports Python 3.11 to 3.14 and Django 5.2 to 6.1.
+Supports Python 3.11 to 3.15 and Django 5.2 to 6.1. Python 3.15 needs Django 6.1.
 
 ## Links
 
