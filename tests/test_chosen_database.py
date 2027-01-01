@@ -3,6 +3,7 @@
 import io
 
 import pytest
+from django.utils.connection import ConnectionDoesNotExist
 
 from .models import MockObject
 
@@ -49,3 +50,11 @@ def test_export_comes_from_the_chosen_database():
     assert MockObject.objects.using("other").to_csv(None, "name").split()[1:] == [
         b"there"
     ]
+
+
+@pytest.mark.parametrize("choose", ["using", "db_manager"])
+def test_unknown_database_loads_nothing(choose):
+    queryset = getattr(MockObject.objects, choose)("NotExisted")
+    with pytest.raises(ConnectionDoesNotExist):
+        queryset.from_csv(io.StringIO("NAME,NUMBER\nben,1\n"), MAPPING)
+    assert counts() == (0, 0)

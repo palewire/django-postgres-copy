@@ -174,7 +174,7 @@ The `from_csv` manager method has the following arguments and keywords options. 
 | `force_null` | Specifies which columns should register matches against the null string, even if it has been quoted. In the default case where the null string is empty, this converts a quoted empty string into NULL. The default is None. If passed, this must be list of column names. |
 | `encoding` | Specifies the character set encoding of the strings in the CSV data source. For example, `'latin-1'`, `'utf-8'`, and `'cp437'` are all valid encoding parameters. |
 | `ignore_conflicts` | Specify True to ignore unique constraint or exclusion constraint violation errors. The default is False. |
-| `using` | Sets the database to use when importing data. Default is None, which will use the `'default'` database. |
+| `using` | Sets the database to use when importing data. If it is not given, the database chosen with `using()` or `db_manager()` is used, and otherwise the one your database router picks for writes. |
 | `static_mapping` | Set model attributes not in the CSV the same for every row in the database by providing a dictionary with the name of the columns as keys and the static inputs as values. |
 | `temp_table_name` | Set the name of the temporary database table name used to stage data during import. If not provided, a name will be generated on the fly. The generated name is not guaranteed to be unique, which could negatively impact parallel import operations. |
 
