@@ -25,6 +25,9 @@ if typing.TYPE_CHECKING:
 class CursorProtocol(typing.Protocol):
     """Protocol for database cursor objects."""
 
+    # The connection the cursor belongs to. psycopg2 reads its encoding.
+    connection: object
+
     def copy_expert(self, sql: str, file: typing.TextIO | typing.BinaryIO) -> None:
         """Run a COPY statement with psycopg2."""
         ...
@@ -171,6 +174,11 @@ except ImportError:
         """
         # psycopg2 requires parameters to be adapted and inlined into the SQL
         adapted_params = tuple(adapt(p) for p in params)
+        # Without the connection, psycopg2 assumes Latin-1 for text, which
+        # silently garbles anything else.
+        for adapted in adapted_params:
+            if hasattr(adapted, "prepare"):
+                adapted.prepare(cursor.connection)
         inlined_sql = sql % adapted_params
 
         # Use psycopg2's copy_expert method
