@@ -8,7 +8,8 @@ from django.db.backends.base.base import BaseDatabaseWrapper
 if typing.TYPE_CHECKING:
     from django.db.backends.postgresql.operations import DatabaseOperations
 
-PLAIN_NAME = re.compile(r"[^\W\d]\w*")
+# PostgreSQL also allows `$` after the first character of a bare name.
+PLAIN_NAME = re.compile(r"[^\W\d][\w$]*")
 QUOTED_NAME = re.compile(r'"(?:[^"]|"")+"')
 # One item of a comma-separated list. Commas inside double quotes do not split.
 LIST_ITEM = re.compile(r'(?:"(?:[^"]|"")*"|[^,])+')

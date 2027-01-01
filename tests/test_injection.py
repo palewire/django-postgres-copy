@@ -180,3 +180,8 @@ def test_percent_in_the_query_and_in_an_option():
 )
 def test_force_quote_keeps_commas_inside_quotes(given, expected):
     assert column_list(given) == expected
+
+
+def test_force_quote_leaves_dollar_names_bare():
+    assert column_list("RATE$USD") == "RATE$USD"
+    assert column_list("$$x") == '"$$x"'
