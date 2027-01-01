@@ -165,8 +165,8 @@ The `from_csv` manager method has the following arguments and keywords options. 
 | Keyword Argument | Description |
 |----|----|
 | `mapping` | A (optional) dictionary: keys are strings corresponding to the model field, and values correspond to string field names for the CSV header. If not informed, the mapping is generated based on the CSV file header. |
-| `drop_constraints` | A boolean that indicates whether or not constraints on the table and fields and should be dropped prior to loading, then restored afterward. Default is True. This is done to boost speed. |
-| `drop_indexes` | A boolean that indicates whether or not indexes on the table and fields and should be dropped prior to loading, then restored afterward. Default is True. This is done to boost speed. |
+| `drop_constraints` | Whether to drop constraints on the table and fields before loading and restore them afterward, to boost speed. Default is True, or False with `ignore_conflicts` or `update_conflicts`. It cannot be True with `update_conflicts`. |
+| `drop_indexes` | Whether to drop indexes on the table and fields before loading and restore them afterward, to boost speed. Default is True, or False with `ignore_conflicts` or `update_conflicts`. It cannot be True with `update_conflicts`. |
 | `delimiter` | The character that separates values in the data file. By default it is ",". This must be a single one-byte character. |
 | `quote_character` | Specifies the quoting character to be used when a data value is quoted. The default is double-quote. This must be a single one-byte character. |
 | `null` | Specifies the string that represents a null value. The default is an unquoted empty string. This must be a single one-byte character. |
@@ -174,6 +174,10 @@ The `from_csv` manager method has the following arguments and keywords options. 
 | `force_null` | Specifies which columns should register matches against the null string, even if it has been quoted. In the default case where the null string is empty, this converts a quoted empty string into NULL. The default is None. If passed, this must be list of column names. |
 | `encoding` | Specifies the character set encoding of the strings in the CSV data source. For example, `'latin-1'`, `'utf-8'`, and `'cp437'` are all valid encoding parameters. |
 | `ignore_conflicts` | Specify True to ignore unique constraint or exclusion constraint violation errors. The default is False. |
+| `update_conflicts` | Specify True to update rows that already exist. See [Updating existing rows](#updating-existing-rows). The default is False. |
+| `unique_fields` | With `update_conflicts`, the fields that identify an existing row. |
+| `update_fields` | With `update_conflicts`, the fields to overwrite on it. |
+| `ignore_unchanged` | With `update_conflicts`, specify True to leave rows alone when nothing would change. The default is False. |
 | `using` | Sets the database to use when importing data. If it is not given, the database chosen with `using()` or `db_manager()` is used, and otherwise the one your database router picks for writes. |
 | `static_mapping` | Set model attributes not in the CSV the same for every row in the database by providing a dictionary with the name of the columns as keys and the static inputs as values. |
 | `temp_table_name` | Set the name of the temporary database table name used to stage data during import. If not provided, a name will be generated on the fly. The generated name is not guaranteed to be unique, which could negatively impact parallel import operations. |
@@ -398,6 +402,33 @@ class Command(BaseCommand):
         # Then save it.
         c.save()
 ```
+
+### Updating existing rows
+
+To add new rows and update the ones already there, often called an "upsert", use the same options as Django's [`bulk_create`](https://docs.djangoproject.com/en/stable/ref/models/querysets/#bulk-create).
+
+```{code-block} python
+Person.objects.from_csv(
+    "people.csv",
+    mapping=dict(email="EMAIL", name="NAME", number="NUMBER"),
+    update_conflicts=True,
+    unique_fields=["email"],
+    update_fields=["name", "number"],
+)
+```
+
+`unique_fields` must match a unique constraint on the table, such as a field with `unique=True`, a `unique_together` or the primary key (`"pk"`). The return value is the number of rows added or updated.
+
+Every matching row is rewritten, as in Django. For large files that mostly repeat what you have, add `ignore_unchanged=True` to skip rows where the `update_fields` are already the same. Skipped rows are not counted.
+
+Things to know:
+
+- Every field in `unique_fields` and `update_fields` must come from the CSV or `static_mapping`.
+- The same key may not appear twice in one file. The load fails and nothing changes.
+- A null in a unique field never matches anything, so that row is added.
+- Django's `default`, `auto_now` and `auto_now_add` values are not applied. Provide them with `static_mapping` or as database defaults.
+- Constraints and indexes are not dropped during an upsert.
+- Unique constraints with a condition are not supported.
 
 ### Returning the new IDs
 

@@ -12,12 +12,13 @@ from io import TextIOWrapper
 
 from django.contrib.humanize.templatetags.humanize import intcomma
 from django.core.exceptions import FieldDoesNotExist
-from django.db import NotSupportedError, connections, router
+from django.db import NotSupportedError, ProgrammingError, connections, router
 from django.db.backends.utils import CursorWrapper
 from django.db.models import Field, Model
 
 from .psycopg_compat import CursorProtocol, copy_from
 from .quoting import escape_name, quote_literal, quote_name
+from .upsert import TARGET, ConflictOptions, Upsert
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +71,7 @@ class CopyMapping:
         ignore_conflicts: bool = False,
         static_mapping: typing.Mapping[str, str | None] | None = None,
         temp_table_name: str | None = None,
+        **conflict_options: typing.Unpack[ConflictOptions],
     ) -> None:
         """Set up the mapping, open the CSV and validate everything.
 
@@ -88,6 +90,9 @@ class CopyMapping:
             ignore_conflicts: Whether to skip rows that conflict on insert.
             static_mapping: A dictionary of model field names to fixed values.
             temp_table_name: The name of the temporary table to COPY into.
+            **conflict_options: `update_conflicts`, `unique_fields`,
+                `update_fields` and `ignore_unchanged`, to update rows that
+                already exist.
 
         Raises:
             ValueError: If the CSV path does not exist or the mapping is invalid.
@@ -158,6 +163,13 @@ class CopyMapping:
 
             # Make sure the everything is legit
             self.validate_mapping()
+
+            self.upsert = Upsert.from_options(
+                model,
+                conflict_options,
+                [*self.mapping, *self.static_mapping],
+                self.ignore_conflicts,
+            )
 
             # Configure the name of our temporary table to COPY into
             self.temp_table_name = (
@@ -556,11 +568,129 @@ class CopyMapping:
         Returns:
             The SQL suffix.
         """
+        if self.upsert is not None:
+            return self.upsert.suffix()
         if self.ignore_conflicts:
             return """
                 ON CONFLICT DO NOTHING;
             """
         return ";"
+
+    def _order_by(self, quoted_columns: list[str]) -> str:
+        """Sort rows for an upsert. Ordinary loads keep the file's order.
+
+        Args:
+            quoted_columns: The quoted columns being inserted.
+
+        Returns:
+            An ORDER BY clause, or nothing.
+
+        Examples:
+            >>> mapping._order_by(['"name"'])  # doctest: +SKIP
+        """
+        if self.upsert is None:
+            return ""
+        columns = [name[1:-1] for name in quoted_columns]
+        return self.upsert.order_by(columns, columns[: len(self.mapping)])
+
+    def _reject_repeated_keys(self, cursor: CursorWrapper) -> None:
+        """Fail if the file repeats a key that `ignore_unchanged` would hide.
+
+        Args:
+            cursor: A cursor object on the db.
+
+        Raises:
+            ProgrammingError: If a key appears twice.
+
+        Examples:
+            >>> mapping._reject_repeated_keys(cursor)  # doctest: +SKIP
+        """
+        if self.upsert is None or not self.upsert.ignore_unchanged:
+            return
+        keys = []
+        for field_name, header in self.mapping.items():
+            field = self.get_field(field_name)
+            if field is not None and field.column in self.upsert.unique:
+                keys.append(self._insert_expression(field_name, header))
+        # A null from `static_mapping` means no row can match another.
+        blank = any(
+            value is None
+            and getattr(self.get_field(name), "column", name) in self.upsert.unique
+            for name, value in self.static_mapping.items()
+        )
+        if blank and not self.upsert.nulls_match:
+            return
+        cursor.execute(
+            self.upsert.repeats_query(quote_name(self.temp_table_name), keys)
+        )
+        if cursor.fetchone() is not None:
+            raise ProgrammingError(
+                "ON CONFLICT DO UPDATE command cannot affect row a second time: "
+                "the same key appears more than once in the CSV."
+            )
+
+    def _select_expression(self, field_name: str, header: str) -> str:
+        """Write the SQL that turns a CSV column into a field's value.
+
+        Args:
+            field_name: The model field.
+            header: The CSV column.
+
+        Returns:
+            The SQL expression.
+
+        Examples:
+            >>> mapping._select_expression("name", "NAME")  # doctest: +SKIP
+        """
+        # Pull the field object from the model
+        field = self.get_field(field_name)
+        string = ""
+        if field is not None:
+            field_type = field.db_type(self.conn)
+            if field_type in ["serial", "bigserial"]:
+                field_type = "integer"
+
+            # Format the SQL
+            string = f"cast({quote_name(header)} as {field_type})"
+
+            # Apply a datatype template override, if it exists
+            if hasattr(field, "copy_template"):
+                # Templates put the name between their own double quotes.
+                string = typing.cast("TemplatedField", field).copy_template % {
+                    "name": escape_name(header)
+                }
+
+            # Apply a field specific template override, if it exists
+            template_method = f"copy_{field.name}_template"
+            if hasattr(self.model, template_method):
+                template = getattr(self.model(), template_method)()
+                string = template % {"name": escape_name(header)}
+        return str(string)
+
+    def _insert_expression(self, field_name: str, header: str) -> str:
+        """Write the value to insert, comparing upsert keys as the column does.
+
+        The temporary table holds plain text, so a key needs the column's
+        collation to be sorted and matched the way the real table would.
+
+        Args:
+            field_name: The model field.
+            header: The CSV column.
+
+        Returns:
+            The SQL expression.
+
+        Examples:
+            >>> mapping._insert_expression("name", "NAME")  # doctest: +SKIP
+        """
+        expression = self._select_expression(field_name, header)
+        field = self.get_field(field_name)
+        if self.upsert is None or field is None:
+            return expression
+        collation = field.db_parameters(self.conn).get("collation")
+        if field.column not in self.upsert.unique or collation is None:
+            return expression
+        return f"({expression}) COLLATE {quote_name(str(collation))}"
 
     def prep_insert(self) -> str:
         """Create an INSERT statement for the temporary table's data.
@@ -572,9 +702,9 @@ class CopyMapping:
             SQL that can be run.
         """
         sql = """
-            INSERT INTO "%(model_table)s" (%(model_fields)s) (
+            INSERT INTO "%(model_table)s"%(alias)s (%(model_fields)s) (
             SELECT %(temp_fields)s
-            FROM %(temp_table)s)%(insert_suffix)s
+            FROM %(temp_table)s%(order_by)s)%(insert_suffix)s
         """
         options = {
             "model_table": self.model._meta.db_table,
@@ -597,39 +727,17 @@ class CopyMapping:
             model_fields.append(f'"{column}"')
 
         options["model_fields"] = ", ".join(model_fields)
+        options["order_by"] = self._order_by(model_fields)
+        options["alias"] = "" if self.upsert is None else f" AS {TARGET}"
 
         #
         # The temp fields to SELECT from
         #
 
-        temp_fields = []
-        for field_name, header in self.mapping.items():
-            # Pull the field object from the model
-            field = self.get_field(field_name)
-            string = ""
-            if field is not None:
-                field_type = field.db_type(self.conn)
-                if field_type in ["serial", "bigserial"]:
-                    field_type = "integer"
-
-                # Format the SQL
-                string = f"cast({quote_name(header)} as {field_type})"
-
-                # Apply a datatype template override, if it exists
-                if hasattr(field, "copy_template"):
-                    # Templates put the name between their own double quotes.
-                    string = typing.cast("TemplatedField", field).copy_template % {
-                        "name": escape_name(header)
-                    }
-
-                # Apply a field specific template override, if it exists
-                template_method = f"copy_{field.name}_template"
-                if hasattr(self.model, template_method):
-                    template = getattr(self.model(), template_method)()
-                    string = template % {"name": escape_name(header)}
-
-            # Add field to list
-            temp_fields.append(string)
+        temp_fields = [
+            self._insert_expression(field_name, header)
+            for field_name, header in self.mapping.items()
+        ]
 
         # Tack on static fields
         for v in self.static_mapping.values():
@@ -663,6 +771,8 @@ class CopyMapping:
         """
         # Pre-insert hook
         self.pre_insert(cursor)
+
+        self._reject_repeated_keys(cursor)
 
         logger.debug("Running INSERT command")
         insert_sql = self.prep_insert()

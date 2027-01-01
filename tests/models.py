@@ -143,3 +143,64 @@ class IndexThenKeyMockObject(models.Model):
 class UniqueMockObject(models.Model):
     name = models.CharField(max_length=500, unique=True)
     objects = CopyManager()
+
+
+class Member(models.Model):
+    email = models.CharField(max_length=100, unique=True)
+    name = models.CharField(max_length=100, null=True)
+    score = MyIntegerField(null=True, db_column="Total Score")
+    objects = CopyManager()
+
+    class Meta:
+        app_label = "tests"
+
+
+class Pair(models.Model):
+    pk = models.CompositePrimaryKey("left", "right")
+    left = models.IntegerField()
+    right = models.IntegerField()
+    label = models.CharField(max_length=100)
+    objects = CopyManager()
+
+    class Meta:
+        app_label = "tests"
+
+
+class Excluded(models.Model):
+    """A table name that collides with PostgreSQL's EXCLUDED row."""
+
+    email = models.CharField(max_length=100, unique=True)
+    name = models.CharField(max_length=100)
+    objects = CopyManager()
+
+    class Meta:
+        app_label = "tests"
+        db_table = "excluded"
+
+
+class NullKey(models.Model):
+    """Nulls count as equal in this unique rule."""
+
+    code = models.CharField(max_length=10, null=True)
+    name = models.CharField(max_length=100)
+    objects = CopyManager()
+
+    class Meta:
+        app_label = "tests"
+        constraints = (
+            models.UniqueConstraint(
+                fields=["code"], name="null_key_code", nulls_distinct=False
+            ),
+        )
+
+
+class Handle(models.Model):
+    """Unique through a constraint, so a test can change the column's collation."""
+
+    login = models.CharField(max_length=100)
+    name = models.CharField(max_length=100)
+    objects = CopyManager()
+
+    class Meta:
+        app_label = "tests"
+        constraints = (models.UniqueConstraint(fields=["login"], name="handle_login"),)

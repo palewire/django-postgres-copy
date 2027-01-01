@@ -6,11 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `from_csv` can update rows that already exist, with `update_conflicts`,
+  `unique_fields` and `update_fields` as in Django's `bulk_create`, plus
+  `ignore_unchanged`.
+
 ### Fixed
 
 - `from_csv` called after `using()` or `db_manager()` now loads into that
   database. Before, the rows went to the default database. The `using`
   argument still takes priority.
+
+### Changed
+
+- With `ignore_conflicts`, constraints and indexes are no longer dropped unless
+  you ask. Dropping them removed the rule that detects the conflict.
 
 ## [2.10.1] - 2027-01-01
 
