@@ -1,5 +1,6 @@
 """Handlers for working with PostgreSQL's COPY command."""
 
+import contextlib
 import csv
 import logging
 import pathlib
@@ -69,7 +70,7 @@ class CopyMapping:
         force_null: list[str] | None = None,
         encoding: str | None = None,
         ignore_conflicts: bool = False,
-        static_mapping: dict[str, str | None] | None = None,
+        static_mapping: typing.Mapping[str, str | None] | None = None,
         temp_table_name: str | None = None,
     ) -> None:
         """Set up the mapping, open the CSV and validate everything.
@@ -102,9 +103,10 @@ class CopyMapping:
         # If the CSV is not a file object already ...
         self.csv_file: typing.TextIO | typing.BinaryIO
         if hasattr(csv_path_or_obj, "read"):
-            self.csv_file = self._rewindable(
-                typing.cast("typing.TextIO | typing.BinaryIO", csv_path_or_obj)
-            )
+            source = typing.cast("typing.TextIO | typing.BinaryIO", csv_path_or_obj)
+            self.csv_file = self._rewindable(source)
+            # A copy made here is ours to close. A caller's own file is not.
+            self._owns_file = self.csv_file is not source
         else:
             # We know it's a string path at this point
             csv_path = typing.cast("str", csv_path_or_obj)
@@ -114,51 +116,55 @@ class CopyMapping:
             # ... then open it up.
             # The file stays open until copy() closes it.
             self.csv_file = self._open_csv(csv_path)
+            self._owns_file = True
 
-        # Hook in the other optional settings
-        self.quote_character = quote_character
-        self.delimiter = delimiter
-        self.null = null
-        self.force_not_null = force_not_null
-        self.force_null = force_null
-        self.encoding = encoding
-        self.supports_ignore_conflicts = True
-        self.ignore_conflicts = ignore_conflicts
-        if static_mapping is not None:
-            self.static_mapping = OrderedDict(static_mapping)
-        else:
-            self.static_mapping = OrderedDict()
+        with self._closing_on_error():
+            # Hook in the other optional settings
+            self.quote_character = quote_character
+            self.delimiter = delimiter
+            self.null = null
+            self.force_not_null = force_not_null
+            self.force_null = force_null
+            self.encoding = encoding
+            self.supports_ignore_conflicts = True
+            self.ignore_conflicts = ignore_conflicts
+            if static_mapping is not None:
+                self.static_mapping = OrderedDict(static_mapping)
+            else:
+                self.static_mapping = OrderedDict()
 
-        # Line up the database connection
-        if using is not None:
-            self.using = using
-        else:
-            self.using = router.db_for_write(model)
-        self.conn = connections[self.using]
-        self.backend = self.conn.ops
+            # Line up the database connection
+            if using is not None:
+                self.using = using
+            else:
+                self.using = router.db_for_write(model)
+            self.conn = connections[self.using]
+            self.backend = self.conn.ops
 
-        # Verify it is PostgreSQL
-        if self.conn.vendor != "postgresql":
-            raise TypeError("Only PostgreSQL backends supported")
+            # Verify it is PostgreSQL
+            if self.conn.vendor != "postgresql":
+                raise TypeError("Only PostgreSQL backends supported")
 
-        # Check if it is PSQL 9.5 or greater, which determines if ignore_conflicts is supported
-        self.supports_ignore_conflicts = self.is_postgresql_9_5()
-        if self.ignore_conflicts and not self.supports_ignore_conflicts:
-            raise NotSupportedError(
-                "This database backend does not support ignoring conflicts."
+            # Check if it is PSQL 9.5 or greater, which determines if ignore_conflicts is supported
+            self.supports_ignore_conflicts = self.is_postgresql_9_5()
+            if self.ignore_conflicts and not self.supports_ignore_conflicts:
+                raise NotSupportedError(
+                    "This database backend does not support ignoring conflicts."
+                )
+
+            # Pull the CSV headers
+            self.headers = self.get_headers()
+
+            # Map them to the model
+            self.mapping = self.get_mapping(mapping)
+
+            # Make sure the everything is legit
+            self.validate_mapping()
+
+            # Configure the name of our temporary table to COPY into
+            self.temp_table_name = (
+                temp_table_name or f"temp_{self.model._meta.db_table}"
             )
-
-        # Pull the CSV headers
-        self.headers = self.get_headers()
-
-        # Map them to the model
-        self.mapping = self.get_mapping(mapping)
-
-        # Make sure the everything is legit
-        self.validate_mapping()
-
-        # Configure the name of our temporary table to COPY into
-        self.temp_table_name = temp_table_name or f"temp_{self.model._meta.db_table}"
 
     @staticmethod
     def _open_csv(csv_path: str) -> typing.TextIO:
@@ -173,6 +179,24 @@ class CopyMapping:
             The open text file.
         """
         return pathlib.Path(csv_path).open()
+
+    @contextlib.contextmanager
+    def _closing_on_error(self) -> typing.Generator[None]:
+        """Close a file this object opened if something goes wrong.
+
+        Yields:
+            Nothing.
+
+        Examples:
+            >>> with mapping._closing_on_error():  # doctest: +SKIP
+            ...     mapping.save()
+        """
+        try:
+            yield
+        except BaseException:
+            if self._owns_file:
+                self.csv_file.close()
+            raise
 
     @staticmethod
     def _rewindable(
@@ -263,21 +287,22 @@ class CopyMapping:
         Returns:
             The number of rows inserted.
         """
-        logger.debug("Loading CSV to %s", self.model.__name__)
-        if not silent:
-            stream.write(f"Loading CSV to {self.model.__name__}\n")
+        with self._closing_on_error():
+            logger.debug("Loading CSV to %s", self.model.__name__)
+            if not silent:
+                stream.write(f"Loading CSV to {self.model.__name__}\n")
 
-        # Connect to the database
-        with self.conn.cursor() as c:
-            self.create(c)
-            self.copy(c)
-            insert_count = self.insert(c)
-            self.drop(c)
+            # Connect to the database
+            with self.conn.cursor() as c:
+                self.create(c)
+                self.copy(c)
+                insert_count = self.insert(c)
+                self.drop(c)
 
-        if not silent:
-            stream.write(f"{intcomma(insert_count)} records loaded\n")
+            if not silent:
+                stream.write(f"{intcomma(insert_count)} records loaded\n")
 
-        return insert_count
+            return insert_count
 
     def is_postgresql_9_5(self) -> bool:
         """Check whether the database is PostgreSQL 9.5 or newer.

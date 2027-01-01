@@ -201,3 +201,29 @@ def test_a_stream_that_fails_leaves_no_open_copy(chunk, factory):
     ):
         CopyMapping(MockObject, source, {"name": "NAME"})
     copy.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("stage", ["validate_mapping", "insert"])
+@pytest.mark.parametrize("kind", ["stream", "path", "callers-file"])
+def test_failed_load_closes_only_our_files(stage, kind, tmp_path):
+    path = tmp_path / "rows.csv"
+    path.write_text(TWO_ROWS)
+    mine = io.StringIO(TWO_ROWS)
+    source = {"stream": Stream(TWO_ROWS), "path": str(path), "callers-file": mine}[kind]
+    seen = []
+
+    def fail(mapping, *args):
+        seen.append(mapping.csv_file)
+        raise RuntimeError(stage)
+
+    with (
+        mock.patch.object(CopyMapping, stage, autospec=True, side_effect=fail),
+        pytest.raises(RuntimeError),
+    ):
+        CopyMapping(MockObject, source, MAPPING).save(silent=True)
+    if kind == "callers-file":
+        assert seen[0] is mine
+        # COPY closes a file once it has read it. Earlier failures leave it open.
+        assert mine.closed is (stage == "insert")
+    else:
+        assert seen[0].closed
