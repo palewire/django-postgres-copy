@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.0.0] - 2027-01-01
+
 **Breaking:** `from_csv` no longer drops constraints and indexes by default.
 If you fill empty or nearly empty tables, loads will be slower until you pass
 `drop_constraints=True, drop_indexes=True`. See "Speeding up large loads" in
@@ -103,7 +105,8 @@ the documentation.
 - Pin GitHub Actions to current releases, run them with read-only permissions,
   and add CodeQL and OpenSSF Scorecard scans.
 
-[Unreleased]: https://github.com/palewire/django-postgres-copy/compare/2.10.1...HEAD
+[Unreleased]: https://github.com/palewire/django-postgres-copy/compare/3.0.0...HEAD
+[3.0.0]: https://github.com/palewire/django-postgres-copy/compare/2.10.1...3.0.0
 [2.10.1]: https://github.com/palewire/django-postgres-copy/compare/2.10.0...2.10.1
 [2.10.0]: https://github.com/palewire/django-postgres-copy/compare/2.9.0...2.10.0
 [2.9.0]: https://github.com/palewire/django-postgres-copy/compare/2.8.0...2.9.0
