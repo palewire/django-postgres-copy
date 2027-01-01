@@ -36,6 +36,10 @@ class ToggleableField(typing.Protocol):
 class ConstraintQuerySet(models.QuerySet[models.Model]):
     """Utilities for temporarily dropping and restoring constraints and indexes."""
 
+    # The `Meta.indexes` names that `drop_indexes` found, so that restoring does
+    # not create one the table never had. None if nothing was dropped here.
+    dropped_indexes: set[str] | None = None
+
     @property
     def constrained_fields(self) -> list["Field[object, object]"]:
         """Return the model's fields with db_constraint set to True.
@@ -121,7 +125,7 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
 
         Returns:
             True if it is there. Anything listed in `Meta.indexes` or
-            `Meta.constraints` does not count, because it is never dropped.
+            `Meta.constraints` does not count, because it is handled by name.
 
         Examples:
             >>> queryset.exists_in_database("unique", ["name"])  # doctest: +SKIP
@@ -164,6 +168,22 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
             )
         ]
 
+    def index_names(self) -> set[str]:
+        """List the names of the indexes and constraints on the table.
+
+        Returns:
+            The names.
+
+        Examples:
+            >>> queryset.index_names()  # doctest: +SKIP
+        """
+        with self.schema_connection.cursor() as cursor:
+            return set(
+                self.schema_connection.introspection.get_constraints(
+                    cursor, self.model._meta.db_table
+                )
+            )
+
     def drop_constraints(self) -> None:
         """Drop constraints on the model and its fields."""
         logger.debug("Dropping constraints from %s", self.model.__name__)
@@ -196,6 +216,18 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
                 field_copy.db_index = False
                 args = (self.model, field, field_copy)
                 self.edit_schema(schema_editor, "alter_field", args)
+
+            # Remove the indexes declared in Meta.indexes
+            present = self.index_names()
+            # Kept until restored, so dropping twice forgets nothing.
+            if self.dropped_indexes is None:
+                self.dropped_indexes = set()
+            for index in self.model._meta.indexes:
+                if index.name in present:
+                    logger.debug("Dropping index %s", index.name)
+                    self.dropped_indexes.add(index.name)
+                    args = (self.model, index)
+                    self.edit_schema(schema_editor, "remove_index", args)
 
     def restore_constraints(self) -> None:
         """Restore constraints on the model and its fields.
@@ -240,6 +272,17 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
                 field_copy.db_index = False
                 args = (self.model, field_copy, field)
                 self.restore_schema(schema_editor, "alter_field", args)
+
+            # Add back the indexes declared in Meta.indexes
+            present = self.index_names()
+            for index in self.model._meta.indexes:
+                wanted = (
+                    self.dropped_indexes is None or index.name in self.dropped_indexes
+                )
+                if wanted and index.name not in present:
+                    logger.debug("Restoring index %s", index.name)
+                    self.restore_schema(schema_editor, "add_index", (self.model, index))
+            self.dropped_indexes = None
 
 
 class CopyQuerySet(ConstraintQuerySet):

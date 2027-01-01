@@ -1,5 +1,6 @@
 import django
 from django.db import models
+from django.db.models.functions import Lower
 
 from postgres_copy import CopyManager, CopyMapping
 
@@ -204,3 +205,27 @@ class Handle(models.Model):
     class Meta:
         app_label = "tests"
         constraints = (models.UniqueConstraint(fields=["login"], name="handle_login"),)
+
+
+class Indexed(models.Model):
+    """Every kind of index that `Meta.indexes` can declare."""
+
+    name = models.CharField(max_length=100)
+    code = models.CharField(max_length=20, db_index=True)
+    number = models.IntegerField(null=True)
+    objects = CopyManager()
+
+    class Meta:
+        app_label = "tests"
+        indexes = (
+            models.Index(fields=["name", "number"], name="indexed_pair"),
+            models.Index(fields=["-number"], name="indexed_desc"),
+            models.Index(fields=["code"], name="indexed_code_too"),
+            models.Index(Lower("name"), name="indexed_lower"),
+            models.Index(
+                fields=["name"],
+                condition=models.Q(number__gt=5),
+                include=["code"],
+                name="indexed_partial",
+            ),
+        )
