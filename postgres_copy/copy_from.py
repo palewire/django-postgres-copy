@@ -43,11 +43,8 @@ def _without_byte_order_mark(lines: typing.Iterable[str]) -> typing.Iterator[str
         >>> list(_without_byte_order_mark(["\ufeffname", "ben"]))
         ['name', 'ben']
     """
-    lines = iter(lines)
-    for first in lines:
-        yield first.removeprefix(BYTE_ORDER_MARK)
-        break
-    yield from lines
+    for number, line in enumerate(lines):
+        yield line if number else line.removeprefix(BYTE_ORDER_MARK)
 
 
 class TemplatedField(typing.Protocol):

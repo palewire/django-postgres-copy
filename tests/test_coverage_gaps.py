@@ -7,6 +7,7 @@ import pytest
 from django.db import NotSupportedError, connections
 
 from postgres_copy import CopyMapping
+from postgres_copy.copy_from import _without_byte_order_mark
 from postgres_copy.copy_to import CopyToQuery, SQLCopyToCompiler
 
 from .models import MockObject
@@ -158,3 +159,28 @@ def test_static_none_is_stored_as_null():
         io.StringIO("NAME\nben\n"), {"name": "NAME"}, static_mapping={"number": None}
     )
     assert MockObject.objects.get().number is None
+
+
+def test_byte_order_mark_removal_handles_no_lines():
+    assert list(_without_byte_order_mark([])) == []
+    marked = ["\ufeffname", "\ufeffben"]
+    assert list(_without_byte_order_mark(marked)) == ["name", "\ufeffben"]
+
+
+class Unclosable:
+    """A source that rewinds but has no close method."""
+
+    def __init__(self, text: str) -> None:
+        buffer = io.StringIO(text)
+        self.read, self.readline, self.seek = (
+            buffer.read,
+            buffer.readline,
+            buffer.seek,
+        )
+
+    def __iter__(self):
+        return iter(self.readline, "")
+
+
+def test_source_without_close():
+    assert MockObject.objects.from_csv(Unclosable(TWO_ROWS), MAPPING) == 2
