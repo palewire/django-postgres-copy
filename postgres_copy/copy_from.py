@@ -1,9 +1,11 @@
 """Handlers for working with PostgreSQL's COPY command."""
 
+import contextlib
 import csv
 import logging
 import pathlib
 import sys
+import tempfile
 import typing
 from collections import OrderedDict
 from io import TextIOWrapper
@@ -23,6 +25,27 @@ logger = logging.getLogger(__name__)
 
 # The first PostgreSQL release with ON CONFLICT.
 ON_CONFLICT_VERSION = 90500
+
+# How much of a stream to copy to disk at a time.
+CHUNK_SIZE = 1024 * 1024
+BYTE_ORDER_MARK = "\ufeff"
+
+
+def _without_byte_order_mark(lines: typing.Iterable[str]) -> typing.Iterator[str]:
+    r"""Drop the invisible mark some programs, such as Excel, put first.
+
+    Args:
+        lines: The lines of a text file.
+
+    Yields:
+        The same lines, with the mark removed from the first.
+
+    Examples:
+        >>> list(_without_byte_order_mark(["\ufeffname", "ben"]))
+        ['name', 'ben']
+    """
+    for number, line in enumerate(lines):
+        yield line if number else line.removeprefix(BYTE_ORDER_MARK)
 
 
 class TemplatedField(typing.Protocol):
@@ -47,7 +70,7 @@ class CopyMapping:
         force_null: list[str] | None = None,
         encoding: str | None = None,
         ignore_conflicts: bool = False,
-        static_mapping: dict[str, str] | None = None,
+        static_mapping: typing.Mapping[str, str | None] | None = None,
         temp_table_name: str | None = None,
     ) -> None:
         """Set up the mapping, open the CSV and validate everything.
@@ -80,9 +103,10 @@ class CopyMapping:
         # If the CSV is not a file object already ...
         self.csv_file: typing.TextIO | typing.BinaryIO
         if hasattr(csv_path_or_obj, "read"):
-            self.csv_file = typing.cast(
-                "typing.TextIO | typing.BinaryIO", csv_path_or_obj
-            )
+            source = typing.cast("typing.TextIO | typing.BinaryIO", csv_path_or_obj)
+            self.csv_file = self._rewindable(source)
+            # A copy made here is ours to close. A caller's own file is not.
+            self._owns_file = self.csv_file is not source
         else:
             # We know it's a string path at this point
             csv_path = typing.cast("str", csv_path_or_obj)
@@ -92,51 +116,55 @@ class CopyMapping:
             # ... then open it up.
             # The file stays open until copy() closes it.
             self.csv_file = self._open_csv(csv_path)
+            self._owns_file = True
 
-        # Hook in the other optional settings
-        self.quote_character = quote_character
-        self.delimiter = delimiter
-        self.null = null
-        self.force_not_null = force_not_null
-        self.force_null = force_null
-        self.encoding = encoding
-        self.supports_ignore_conflicts = True
-        self.ignore_conflicts = ignore_conflicts
-        if static_mapping is not None:
-            self.static_mapping = OrderedDict(static_mapping)
-        else:
-            self.static_mapping = OrderedDict()
+        with self._closing_on_error():
+            # Hook in the other optional settings
+            self.quote_character = quote_character
+            self.delimiter = delimiter
+            self.null = null
+            self.force_not_null = force_not_null
+            self.force_null = force_null
+            self.encoding = encoding
+            self.supports_ignore_conflicts = True
+            self.ignore_conflicts = ignore_conflicts
+            if static_mapping is not None:
+                self.static_mapping = OrderedDict(static_mapping)
+            else:
+                self.static_mapping = OrderedDict()
 
-        # Line up the database connection
-        if using is not None:
-            self.using = using
-        else:
-            self.using = router.db_for_write(model)
-        self.conn = connections[self.using]
-        self.backend = self.conn.ops
+            # Line up the database connection
+            if using is not None:
+                self.using = using
+            else:
+                self.using = router.db_for_write(model)
+            self.conn = connections[self.using]
+            self.backend = self.conn.ops
 
-        # Verify it is PostgreSQL
-        if self.conn.vendor != "postgresql":
-            raise TypeError("Only PostgreSQL backends supported")
+            # Verify it is PostgreSQL
+            if self.conn.vendor != "postgresql":
+                raise TypeError("Only PostgreSQL backends supported")
 
-        # Check if it is PSQL 9.5 or greater, which determines if ignore_conflicts is supported
-        self.supports_ignore_conflicts = self.is_postgresql_9_5()
-        if self.ignore_conflicts and not self.supports_ignore_conflicts:
-            raise NotSupportedError(
-                "This database backend does not support ignoring conflicts."
+            # Check if it is PSQL 9.5 or greater, which determines if ignore_conflicts is supported
+            self.supports_ignore_conflicts = self.is_postgresql_9_5()
+            if self.ignore_conflicts and not self.supports_ignore_conflicts:
+                raise NotSupportedError(
+                    "This database backend does not support ignoring conflicts."
+                )
+
+            # Pull the CSV headers
+            self.headers = self.get_headers()
+
+            # Map them to the model
+            self.mapping = self.get_mapping(mapping)
+
+            # Make sure the everything is legit
+            self.validate_mapping()
+
+            # Configure the name of our temporary table to COPY into
+            self.temp_table_name = (
+                temp_table_name or f"temp_{self.model._meta.db_table}"
             )
-
-        # Pull the CSV headers
-        self.headers = self.get_headers()
-
-        # Map them to the model
-        self.mapping = self.get_mapping(mapping)
-
-        # Make sure the everything is legit
-        self.validate_mapping()
-
-        # Configure the name of our temporary table to COPY into
-        self.temp_table_name = temp_table_name or f"temp_{self.model._meta.db_table}"
 
     @staticmethod
     def _open_csv(csv_path: str) -> typing.TextIO:
@@ -151,6 +179,95 @@ class CopyMapping:
             The open text file.
         """
         return pathlib.Path(csv_path).open()
+
+    @contextlib.contextmanager
+    def _closing_on_error(self) -> typing.Generator[None, None, None]:
+        """Close a file this object opened if something goes wrong.
+
+        Yields:
+            Nothing.
+
+        Examples:
+            >>> with mapping._closing_on_error():  # doctest: +SKIP
+            ...     mapping.save()
+        """
+        try:
+            yield
+        except BaseException:
+            if self._owns_file:
+                self.csv_file.close()
+            raise
+
+    @staticmethod
+    def _rewindable(
+        source: typing.TextIO | typing.BinaryIO,
+    ) -> typing.TextIO | typing.BinaryIO:
+        """Make sure the file can be read twice: for its headers, then its rows.
+
+        Args:
+            source: An open file or stream.
+
+        Returns:
+            The source if it can rewind. Otherwise a temporary copy of it.
+
+        Examples:
+            >>> CopyMapping._rewindable(io.StringIO("a")).read()  # doctest: +SKIP
+            'a'
+        """
+        seekable = getattr(source, "seekable", None)
+        if seekable() if callable(seekable) else hasattr(source, "seek"):
+            return source
+
+        chunk = source.read(CHUNK_SIZE)
+        if isinstance(chunk, bytes):
+            binary = CopyMapping._temporary_binary_file()
+            try:
+                while isinstance(chunk, bytes) and chunk:
+                    binary.write(chunk)
+                    chunk = source.read(CHUNK_SIZE)
+            except BaseException:
+                binary.close()
+                raise
+            copy: typing.TextIO | typing.BinaryIO = binary
+        else:
+            text = CopyMapping._temporary_text_file()
+            try:
+                while isinstance(chunk, str) and chunk:
+                    text.write(chunk)
+                    chunk = source.read(CHUNK_SIZE)
+            except BaseException:
+                text.close()
+                raise
+            copy = text
+        copy.seek(0)
+        # copy() closes what it loads, so close the original here.
+        if hasattr(source, "close"):
+            source.close()
+        return copy
+
+    @staticmethod
+    def _temporary_binary_file() -> typing.BinaryIO:
+        """Open a temporary file for bytes. It is deleted when closed.
+
+        Returns:
+            The open file.
+
+        Examples:
+            >>> CopyMapping._temporary_binary_file().close()
+        """
+        return tempfile.TemporaryFile("w+b")
+
+    @staticmethod
+    def _temporary_text_file() -> typing.TextIO:
+        """Open a temporary file for text. It is deleted when closed.
+
+        Returns:
+            The open file.
+
+        Examples:
+            >>> CopyMapping._temporary_text_file().close()
+        """
+        return tempfile.TemporaryFile("w+", encoding="utf-8", newline="")
 
     def save(self, silent: bool = False, stream: typing.TextIO = sys.stdout) -> int:
         """Save the contents of the CSV file to the database.
@@ -170,21 +287,22 @@ class CopyMapping:
         Returns:
             The number of rows inserted.
         """
-        logger.debug("Loading CSV to %s", self.model.__name__)
-        if not silent:
-            stream.write(f"Loading CSV to {self.model.__name__}\n")
+        with self._closing_on_error():
+            logger.debug("Loading CSV to %s", self.model.__name__)
+            if not silent:
+                stream.write(f"Loading CSV to {self.model.__name__}\n")
 
-        # Connect to the database
-        with self.conn.cursor() as c:
-            self.create(c)
-            self.copy(c)
-            insert_count = self.insert(c)
-            self.drop(c)
+            # Connect to the database
+            with self.conn.cursor() as c:
+                self.create(c)
+                self.copy(c)
+                insert_count = self.insert(c)
+                self.drop(c)
 
-        if not silent:
-            stream.write(f"{intcomma(insert_count)} records loaded\n")
+            if not silent:
+                stream.write(f"{intcomma(insert_count)} records loaded\n")
 
-        return insert_count
+            return insert_count
 
     def is_postgresql_9_5(self) -> bool:
         """Check whether the database is PostgreSQL 9.5 or newer.
@@ -229,6 +347,9 @@ class CopyMapping:
 
         Returns:
             The header names.
+
+        Raises:
+            ValueError: If the file is empty.
         """
         logger.debug("Retrieving headers from %s", self.csv_file)
 
@@ -243,8 +364,10 @@ class CopyMapping:
             text_file = TextIOWrapper(
                 typing.cast("typing.BinaryIO", self.csv_file), encoding=encoding
             )
-            csv_reader = csv.reader(text_file, delimiter=self.delimiter)
-            headers = next(csv_reader)
+            csv_reader = csv.reader(
+                _without_byte_order_mark(text_file), delimiter=self.delimiter
+            )
+            headers = next(csv_reader, None)
             # Detach the wrapper so the file stays open
             text_file.detach()
         else:
@@ -252,26 +375,30 @@ class CopyMapping:
             try:
                 # Try to read directly
                 csv_reader = csv.reader(
-                    typing.cast("typing.Iterable[str]", self.csv_file),
+                    _without_byte_order_mark(
+                        typing.cast("typing.Iterable[str]", self.csv_file)
+                    ),
                     delimiter=self.delimiter,
                 )
-                headers = next(csv_reader)
+                headers = next(csv_reader, None)
             except (csv.Error, TypeError, AttributeError):
                 # If that fails, try the binary approach as a fallback
-                if hasattr(self.csv_file, "seek"):
-                    self.csv_file.seek(0)
+                self.csv_file.seek(0)
                 encoding = self.encoding or "utf-8"
                 text_file = TextIOWrapper(
                     typing.cast("typing.BinaryIO", self.csv_file), encoding=encoding
                 )
-                csv_reader = csv.reader(text_file, delimiter=self.delimiter)
-                headers = next(csv_reader)
+                csv_reader = csv.reader(
+                    _without_byte_order_mark(text_file), delimiter=self.delimiter
+                )
+                headers = next(csv_reader, None)
                 text_file.detach()
 
-        # Move back to the top of the file if possible
-        if hasattr(self.csv_file, "seek"):
-            self.csv_file.seek(0)
+        # Move back to the top of the file
+        self.csv_file.seek(0)
 
+        if headers is None:
+            raise ValueError("The CSV file is empty")
         return headers
 
     def validate_mapping(self) -> None:
@@ -462,8 +589,9 @@ class CopyMapping:
             if field is not None:
                 model_fields.append(f'"{field.get_attname_column()[1]}"')
 
-        for k in self.static_mapping:
-            model_fields.append(f'"{k}"')
+        for name in self.static_mapping:
+            column = getattr(self.get_field(name), "column", name)
+            model_fields.append(f'"{column}"')
 
         options["model_fields"] = ", ".join(model_fields)
 
@@ -503,7 +631,7 @@ class CopyMapping:
         for v in self.static_mapping.values():
             # The database driver quotes the value, so it stays plain text.
             ops = typing.cast("DatabaseOperations", self.conn.ops)
-            temp_fields.append(ops.compose_sql("%s", [str(v)]))
+            temp_fields.append("NULL" if v is None else ops.compose_sql("%s", [str(v)]))
 
         # Join it all together
         options["temp_fields"] = ", ".join(temp_fields)

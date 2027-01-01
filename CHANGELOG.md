@@ -8,6 +8,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Loading from a stream that cannot rewind, such as a network response, no
+  longer skips the first row.
+- An empty file now raises a `ValueError` that says so.
+- A byte order mark at the start of a file, as Excel writes, is now ignored.
+- `None` in `static_mapping` is now stored as null, not the text "None".
+- `static_mapping` now works for fields with a custom `db_column`.
 - `static_mapping` values containing quotes are now stored as written. Before,
   they broke the query, and untrusted values could change the SQL that ran.
 - A failed `from_csv` no longer removes constraints or indexes. Before, a

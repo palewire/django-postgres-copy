@@ -7,6 +7,7 @@ import pytest
 from django.db import NotSupportedError, connections
 
 from postgres_copy import CopyMapping
+from postgres_copy.copy_from import _without_byte_order_mark
 from postgres_copy.copy_to import CopyToQuery, SQLCopyToCompiler
 
 from .models import MockObject
@@ -33,32 +34,10 @@ class Stream:
         return iter(self.readline, "")
 
 
-class BinaryStream:
-    """A binary source that can be read but not rewound or iterated."""
-
-    closed = False
-
-    def __init__(self, data: bytes) -> None:
-        self.read = self.read1 = io.BytesIO(data).read
-
-    def readable(self) -> bool:
-        return True
-
-    def writable(self) -> bool:
-        return False
-
-    def seekable(self) -> bool:
-        return False
-
-    def flush(self) -> None:
-        pass
-
-
 def test_binary_file_without_a_mode():
     assert MockObject.objects.from_csv(io.BytesIO(TWO_ROWS.encode()), MAPPING) == 2
 
 
-@pytest.mark.xfail(reason="Reading the header consumes it, so COPY skips a row")
 def test_stream_that_cannot_rewind_keeps_every_row():
     assert MockObject.objects.from_csv(Stream(TWO_ROWS), MAPPING) == 2
 
@@ -98,12 +77,6 @@ def test_compiler_finds_its_own_connection():
     assert compiler.connection.alias == connections["other"].alias
 
 
-def test_binary_stream_that_cannot_rewind_reads_headers():
-    mapping = CopyMapping(MockObject, Stream(TWO_ROWS), MAPPING)
-    mapping.csv_file = BinaryStream(TWO_ROWS.encode())
-    assert mapping.get_headers() == ["NAME", "NUMBER"]
-
-
 @pytest.mark.parametrize("target", [io.StringIO, io.BytesIO])
 def test_export_accepts_plain_bytes_from_the_driver(target):
     """psycopg 3 usually yields memoryviews, but plain bytes work too."""
@@ -126,3 +99,131 @@ def test_restore_skips_what_was_never_dropped(option):
         assert (
             MockObject.objects.from_csv(io.StringIO(TWO_ROWS), MAPPING, **options) == 2
         )
+
+
+class Response(io.RawIOBase):
+    """Bytes that cannot rewind, though `seek` exists, like an HTTP response."""
+
+    def __init__(self, data: bytes) -> None:
+        self._data = io.BytesIO(data)
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        return self._data.readinto(buffer)
+
+
+@pytest.mark.parametrize("size", [4, 10_000])
+@pytest.mark.parametrize(
+    "source",
+    [lambda: Stream(TWO_ROWS), lambda: Response(TWO_ROWS.encode())],
+    ids=["text", "bytes"],
+)
+def test_streams_that_cannot_rewind_keep_every_row(source, size):
+    """Streams load completely, however many reads they take."""
+    stream = source()
+    with mock.patch("postgres_copy.copy_from.CHUNK_SIZE", size):
+        MockObject.objects.from_csv(stream, MAPPING)
+    assert sorted(MockObject.objects.values_list("name", flat=True)) == ["BEN", "JOE"]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [io.StringIO(""), io.BytesIO(b""), Stream("")],
+    ids=["text", "bytes", "stream"],
+)
+def test_empty_file_says_so(source):
+    with pytest.raises(ValueError, match="empty"):
+        MockObject.objects.from_csv(source, MAPPING)
+
+
+@pytest.mark.parametrize("header", ["NAME,NUMBER", '"NAME","NUMBER"'])
+@pytest.mark.parametrize("kind", ["text", "bytes", "path", "stream"])
+def test_byte_order_mark_is_ignored(header, kind, tmp_path):
+    text = f"\ufeff{header}\nben,1\n"
+    path = tmp_path / "bom.csv"
+    path.write_bytes(text.encode())
+    source = {
+        "text": io.StringIO(text),
+        "bytes": io.BytesIO(text.encode()),
+        "path": str(path),
+        "stream": Stream(text),
+    }[kind]
+    assert MockObject.objects.from_csv(source, MAPPING) == 1
+    assert MockObject.objects.get().name == "BEN"
+
+
+def test_static_none_is_stored_as_null():
+    MockObject.objects.from_csv(
+        io.StringIO("NAME\nben\n"), {"name": "NAME"}, static_mapping={"number": None}
+    )
+    assert MockObject.objects.get().number is None
+
+
+def test_byte_order_mark_removal_handles_no_lines():
+    assert list(_without_byte_order_mark([])) == []
+    marked = ["\ufeffname", "\ufeffben"]
+    assert list(_without_byte_order_mark(marked)) == ["name", "\ufeffben"]
+
+
+class Unclosable:
+    """A source that rewinds but has no close method."""
+
+    def __init__(self, text: str) -> None:
+        buffer = io.StringIO(text)
+        self.read, self.readline, self.seek = (
+            buffer.read,
+            buffer.readline,
+            buffer.seek,
+        )
+
+    def __iter__(self):
+        return iter(self.readline, "")
+
+
+def test_source_without_close():
+    assert MockObject.objects.from_csv(Unclosable(TWO_ROWS), MAPPING) == 2
+
+
+@pytest.mark.parametrize(
+    ("chunk", "factory"),
+    [("NAME\n", "_temporary_text_file"), (b"NAME\n", "_temporary_binary_file")],
+)
+def test_a_stream_that_fails_leaves_no_open_copy(chunk, factory):
+    source = mock.Mock(spec=["read", "seekable"])
+    source.seekable.return_value = False
+    source.read.side_effect = [chunk, ConnectionError("lost")]
+    copy = mock.Mock()
+    with (
+        mock.patch.object(CopyMapping, factory, return_value=copy),
+        pytest.raises(ConnectionError),
+    ):
+        CopyMapping(MockObject, source, {"name": "NAME"})
+    copy.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("stage", ["validate_mapping", "insert"])
+@pytest.mark.parametrize("kind", ["stream", "path", "callers-file"])
+def test_failed_load_closes_only_our_files(stage, kind, tmp_path):
+    path = tmp_path / "rows.csv"
+    path.write_text(TWO_ROWS)
+    mine = io.StringIO(TWO_ROWS)
+    source = {"stream": Stream(TWO_ROWS), "path": str(path), "callers-file": mine}[kind]
+    seen = []
+
+    def fail(mapping, *args):
+        seen.append(mapping.csv_file)
+        raise RuntimeError(stage)
+
+    with (
+        mock.patch.object(CopyMapping, stage, autospec=True, side_effect=fail),
+        pytest.raises(RuntimeError),
+    ):
+        CopyMapping(MockObject, source, MAPPING).save(silent=True)
+    if kind == "callers-file":
+        assert seen[0] is mine
+        # COPY closes a file once it has read it. Earlier failures leave it open.
+        assert mine.closed is (stage == "insert")
+    else:
+        assert seen[0].closed
