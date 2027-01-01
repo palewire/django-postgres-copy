@@ -187,7 +187,7 @@ def test_coverage_is_enforced_in_ci():
     assert job.count("image: postgres:") == 1
     assert "if:" not in job
     assert "continue-on-error" not in job
-    assert "needs: [check, coverage, test-python, docs, build]" in workflow
+    assert "needs: [check, coverage, postgis, test-python, docs, build]" in workflow
 
 
 def test_no_source_opts_out_of_checks():

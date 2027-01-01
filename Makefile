@@ -18,7 +18,7 @@ SPACE := $(EMPTY) $(EMPTY)
 ENV_FILE_ESCAPED := $(subst $(SPACE),\$(SPACE),$(ENV_FILE))
 RUN = $(if $(UV_PYTHON),UV_PYTHON=$(UV_PYTHON)) $(UV) run $(if $(wildcard $(ENV_FILE_ESCAPED)),,--no-env-file)
 
-.PHONY: all help bootstrap prune-worktrees run install install-all install-dev install-test install-docs check verify diff-check lint format-check format fix type-check dependency-check workflow-check manifest-check test test-serial coverage build package-check package-verify docs docs-check linkcheck build-docs serve-docs hooks clean suppression-check link-skills
+.PHONY: all help bootstrap prune-worktrees run install install-all install-dev install-test install-docs check verify diff-check lint format-check format fix type-check dependency-check workflow-check manifest-check test test-serial test-postgis coverage build package-check package-verify docs docs-check linkcheck build-docs serve-docs hooks clean suppression-check link-skills
 
 help: ## Show available commands
 	@awk 'BEGIN {FS = ":.*## "}; /^[a-zA-Z0-9_-]+:.*## / {printf "%-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -96,6 +96,9 @@ test: ## Run tests serially (needs PostgreSQL; set PG_HOST, PG_PORT, PG_USER)
 	$(RUN) $(if $(DJANGO),--with "$(DJANGO)") pytest $(TEST_ARGS)
 
 test-serial: test ## Run tests without parallel workers
+
+test-postgis: ## Run the GeoDjango tests (needs PostGIS and GDAL)
+	POSTGIS=1 $(RUN) pytest tests/spatial $(TEST_ARGS)
 
 coverage: ## Enforce coverage for PACKAGE
 	@test -n "$(PACKAGE)" || { echo "Set PACKAGE to the library import name."; exit 2; }

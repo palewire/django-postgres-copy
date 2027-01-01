@@ -13,6 +13,7 @@ the documentation.
 
 ### Added
 
+- Document loading GeoDjango geometry fields, and test them on PostGIS.
 - `from_csv` can update rows that already exist, with `update_conflicts`,
   `unique_fields` and `update_fields` as in Django's `bulk_create`, plus
   `ignore_unchanged`.
