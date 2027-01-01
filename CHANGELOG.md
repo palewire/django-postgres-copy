@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [3.0.0] - 2027-01-01
+
 **Breaking:** `from_csv` no longer drops constraints and indexes by default.
 If you fill empty or nearly empty tables, loads will be slower until you pass
 `drop_constraints=True, drop_indexes=True`. See "Speeding up large loads" in
@@ -13,12 +15,15 @@ the documentation.
 
 ### Added
 
+- Document loading GeoDjango geometry fields, and test them on PostGIS.
 - `from_csv` can update rows that already exist, with `update_conflicts`,
   `unique_fields` and `update_fields` as in Django's `bulk_create`, plus
   `ignore_unchanged`.
 
 ### Fixed
 
+- With psycopg 2, `to_csv` now writes GeoDjango geometry in a form that can
+  be loaded again.
 - `drop_indexes=True` now also drops and rebuilds the indexes in `Meta.indexes`.
 - `from_csv` called after `using()` or `db_manager()` now loads into that
   database. Before, the rows went to the default database. The `using`
@@ -102,7 +107,8 @@ the documentation.
 - Pin GitHub Actions to current releases, run them with read-only permissions,
   and add CodeQL and OpenSSF Scorecard scans.
 
-[Unreleased]: https://github.com/palewire/django-postgres-copy/compare/2.10.1...HEAD
+[Unreleased]: https://github.com/palewire/django-postgres-copy/compare/3.0.0...HEAD
+[3.0.0]: https://github.com/palewire/django-postgres-copy/compare/2.10.1...3.0.0
 [2.10.1]: https://github.com/palewire/django-postgres-copy/compare/2.10.0...2.10.1
 [2.10.0]: https://github.com/palewire/django-postgres-copy/compare/2.9.0...2.10.0
 [2.9.0]: https://github.com/palewire/django-postgres-copy/compare/2.8.0...2.9.0

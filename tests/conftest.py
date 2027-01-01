@@ -8,6 +8,17 @@ PG_USER = os.environ.get("PG_USER", "postgres")
 PG_HOST = os.environ.get("PG_HOST", "localhost")
 PG_PORT = int(os.environ.get("PG_PORT", "5432"))
 
+# The GeoDjango tests need PostGIS and GDAL, so they run on their own with
+# `make test-postgis`.
+POSTGIS = os.environ.get("POSTGIS") == "1"
+ENGINE = (
+    "django.contrib.gis.db.backends.postgis"
+    if POSTGIS
+    else "django.db.backends.postgresql_psycopg2"
+)
+APPS = ("django.contrib.gis", "tests", "tests.spatial") if POSTGIS else ("tests",)
+collect_ignore = [] if POSTGIS else ["spatial"]
+
 
 def pytest_configure():
     settings.configure(
@@ -17,14 +28,14 @@ def pytest_configure():
                 "PORT": PG_PORT,
                 "NAME": "test",
                 "USER": PG_USER,
-                "ENGINE": "django.db.backends.postgresql_psycopg2",
+                "ENGINE": ENGINE,
             },
             "other": {
                 "HOST": PG_HOST,
                 "PORT": PG_PORT,
                 "NAME": "test_alternative",
                 "USER": PG_USER,
-                "ENGINE": "django.db.backends.postgresql_psycopg2",
+                "ENGINE": ENGINE,
             },
             "sqlite": {"NAME": "sqlite", "ENGINE": "django.db.backends.sqlite3"},
             "secondary": {
@@ -32,10 +43,10 @@ def pytest_configure():
                 "PORT": PG_PORT,
                 "NAME": "test_secondary",
                 "USER": PG_USER,
-                "ENGINE": "django.db.backends.postgresql_psycopg2",
+                "ENGINE": ENGINE,
             },
         },
-        INSTALLED_APPS=("tests",),
+        INSTALLED_APPS=APPS,
         DATABASE_ROUTERS=["tests.router.CustomRouter"],
         DEFAULT_AUTO_FIELD="django.db.models.BigAutoField",
         LOGGING={

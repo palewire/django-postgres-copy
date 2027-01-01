@@ -483,6 +483,27 @@ people = Person.objects.filter(pk__in=c.inserted_ids)
 
 With `ignore_conflicts=True`, only the rows that were actually inserted are returned.
 
+## GeoDjango geometry fields
+
+Geometry fields load like any other. Write each value as [WKT](https://en.wikipedia.org/wiki/Well-known_text_representation_of_geometry), such as `POINT (-73.98 40.75)`, which is what GeoPandas writes to a CSV. A value without an SRID takes the field's, and one with a different SRID is refused.
+
+```{code-block} python
+Place.objects.from_csv("places.csv", mapping=dict(name="NAME", point="GEOMETRY"))
+```
+
+A single polygon loaded into a `MultiPolygonField` is converted to a multipolygon.
+
+If your file uses a different coordinate system from your field, reproject it with a [field template](#transforming-data), named after your model field. This one reads Web Mercator values into a longitude and latitude field:
+
+```{code-block} python
+class Zone(models.Model):
+    geom = models.MultiPolygonField(srid=4326)
+    objects = CopyManager()
+
+    def copy_geom_template(self):
+        return 'ST_Multi(ST_Transform(ST_GeomFromText("%(name)s", 3857), 4326))'
+```
+
 ## Export options
 
 The `to_csv` manager method only requires one argument, the path to where the CSV should be exported. It also allows users to optionally limit or expand the fields written out by providing them as additional parameters. Other options allow for configuration of the output file.

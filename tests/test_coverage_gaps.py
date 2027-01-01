@@ -5,6 +5,7 @@ from unittest import mock
 
 import pytest
 from django.db import NotSupportedError, connections
+from django.db.models import Subquery
 
 from postgres_copy import CopyMapping
 from postgres_copy.copy_from import _without_byte_order_mark
@@ -227,3 +228,33 @@ def test_failed_load_closes_only_our_files(stage, kind, tmp_path):
         assert mine.closed is (stage == "insert")
     else:
         assert seen[0].closed
+
+
+@pytest.mark.parametrize("fields", [(), ("name",)])
+def test_geometry_is_exported_as_the_database_writes_it(fields):
+    """GeoDjango asks for raw bytes with psycopg 2, which cannot be loaded back."""
+    MockObject.objects.create(name="ben", number=1)
+    field = MockObject._meta.get_field("name")
+
+    def as_bytes(compiler, sql, params):
+        return f"{sql}::bytea", params
+
+    with (
+        mock.patch.object(field, "geom_type", "POINT", create=True),
+        mock.patch.object(field, "select_format", as_bytes, create=True),
+    ):
+        exported = MockObject.objects.to_csv(None, *fields)
+    assert b"ben" in exported
+    assert b"\\x62656e" not in exported
+
+
+def test_an_empty_geometry_subquery_exports_as_null():
+    MockObject.objects.create(name="ben", number=1)
+    field = MockObject._meta.get_field("name")
+    with mock.patch.object(field, "geom_type", "POINT", create=True):
+        query = MockObject.objects.annotate(
+            missing=Subquery(MockObject.objects.none().values("name"))
+        )
+        lines = query.to_csv().decode().split()
+    assert lines[0].endswith(",missing")
+    assert lines[1].endswith(",")

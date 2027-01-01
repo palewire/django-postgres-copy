@@ -5,6 +5,7 @@ import pathlib
 import typing
 from io import BytesIO
 
+from django.core.exceptions import EmptyResultSet, FullResultSet
 from django.db import DEFAULT_DB_ALIAS, connections
 from django.db.models.sql.compiler import SQLCompiler
 from django.db.models.sql.query import Query
@@ -13,6 +14,7 @@ from .psycopg_compat import copy_to, match_placeholders
 
 if typing.TYPE_CHECKING:
     from django.db.backends.base.base import BaseDatabaseWrapper
+    from django.db.models.expressions import BaseExpression
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +77,12 @@ class SQLCopyToCompiler(SQLCompiler):
             with_col_aliases: Passed through to `SQLCompiler.setup_query`.
         """
         super().setup_query(with_col_aliases=with_col_aliases)
+        # With psycopg2, GeoDjango selects geometry as raw bytes, which cannot
+        # be loaded back. Select it as the database writes it instead.
+        self.select = [
+            (column, self._as_stored(column, compiled), alias)
+            for column, compiled, alias in self.select
+        ]
         if self.copy_query.copy_to_fields:
             self.select = []
             for field in self.copy_query.copy_to_fields:
@@ -86,6 +94,32 @@ class SQLCopyToCompiler(SQLCompiler):
                     field if field in self.query.annotations else None,
                 )
                 self.select.append(selection)
+
+    def _as_stored(
+        self,
+        column: "BaseExpression",
+        compiled: tuple[str, typing.Sequence[object]],
+    ) -> tuple[str, typing.Sequence[object]]:
+        """Select a geometry column without GeoDjango's conversion to bytes.
+
+        Args:
+            column: The expression being selected.
+            compiled: The SQL and parameters Django chose for it.
+
+        Returns:
+            The SQL and parameters to use.
+
+        Examples:
+            >>> compiler._as_stored(column, compiled)  # doctest: +SKIP
+        """
+        if not hasattr(getattr(column, "output_field", None), "geom_type"):
+            return compiled
+        try:
+            sql, params = self.compile(column)
+        except (EmptyResultSet, FullResultSet):
+            # Django already chose a stand-in, such as NULL.
+            return compiled
+        return str(sql), params
 
     def execute_sql(
         self,
