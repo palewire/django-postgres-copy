@@ -292,6 +292,12 @@ class CopyQuerySet(ConstraintQuerySet):
         # Create a mapping dictionary if none was provided
         mapping_dict = mapping if mapping is not None else {}
 
+        # Load into the database chosen with `using()` or `db_manager()`, unless
+        # the `using` argument names another.
+        chosen = getattr(self, "_db", None)
+        if chosen and kwargs.get("using") is None:
+            kwargs["using"] = chosen
+
         # Create the CopyMapping object
         copy_mapping = CopyMapping(
             self.model,
@@ -400,7 +406,7 @@ class CopyQuerySet(ConstraintQuerySet):
         query.copy_to_escape = f"ESCAPE {literal(escape_char)}" if escape_char else ""
 
         # Run the query
-        compiler = query.get_compiler(self.db, connection=connection)
+        compiler = query.get_compiler(self.db, connection=connections[self.db])
         data = compiler.execute_sql(csv_path)
 
         # If no csv_path is provided, then the query will come back as bytes.
