@@ -180,6 +180,16 @@ The `from_csv` manager method has the following arguments and keywords options. 
 
 The whole load runs in one transaction. If it fails, for instance on a duplicate value, the error is raised and the table keeps its old rows, constraints and indexes. While constraints or indexes are dropped, other queries on the table wait until the load finishes.
 
+### Loading only some columns
+
+Your CSV can have more columns than your model needs. Name the ones you want in `mapping` and the rest are ignored. For a file with the columns `NAME`, `NUMBER`, `DATE` and `NOTES`:
+
+```{code-block} python
+Person.objects.from_csv("people.csv", mapping=dict(name="NAME", number="NUMBER"))
+```
+
+Model fields you leave out must allow null values in the database, or be filled with `static_mapping`. Django's `default` values are not applied during a load.
+
 ### Transforming data
 
 By default, the COPY command cannot transform data on-the-fly as it is loaded into the database.
@@ -388,6 +398,33 @@ class Command(BaseCommand):
         # Then save it.
         c.save()
 ```
+
+### Returning the new IDs
+
+To learn which rows were inserted, add a `RETURNING` clause to the insert and read the result in the `post_insert` hook.
+
+```{code-block} python
+from postgres_copy import CopyMapping
+
+
+class ReturningCopyMapping(CopyMapping):
+    def insert_suffix(self):
+        suffix = super().insert_suffix().strip().removesuffix(";")
+        return f'{suffix} RETURNING "{self.model._meta.pk.column}"'
+
+    def post_insert(self, cursor):
+        self.inserted_ids = [row[0] for row in cursor.fetchall()]
+```
+
+Run it the same way as the subclass above, then read the IDs.
+
+```{code-block} python
+c = ReturningCopyMapping(Person, "people.csv", dict(name="NAME", number="NUMBER"))
+c.save()
+people = Person.objects.filter(pk__in=c.inserted_ids)
+```
+
+With `ignore_conflicts=True`, only the rows that were actually inserted are returned.
 
 ## Export options
 
