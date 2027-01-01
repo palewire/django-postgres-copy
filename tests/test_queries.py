@@ -558,6 +558,24 @@ class PostgresCopyFromTest(BaseTest):
             ExtendedMockObject.objects.filter(static_string="test").count(), 3
         )
 
+    def test_static_values_are_quoted(self):
+        """Quotes, backslashes, percent signs and SQL are stored as plain text."""
+        values = ["O'B", "a\\'b", "5% %s", "');--"]
+        for value in values:
+            with self.subTest(value=value):
+                ExtendedMockObject.objects.all().delete()
+                ExtendedMockObject.objects.from_csv(
+                    self.name_path,
+                    dict(name="NAME", number="NUMBER", dt="DATE"),
+                    static_mapping=dict(static_val=1, static_string=value),
+                    drop_constraints=False,
+                    drop_indexes=False,
+                )
+                stored = ExtendedMockObject.objects.values_list(
+                    "static_string", flat=True
+                )
+                self.assertEqual(list(stored), [value] * 3)
+
     @mock.patch("django.db.connection.validate_no_atomic_block")
     def test_bad_static_values(self, _):
         with self.assertRaises(ValueError):
