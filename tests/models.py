@@ -128,6 +128,18 @@ class SecondaryMockObject(models.Model):
     objects = CopyManager()
 
 
+class TwoKeysMockObject(models.Model):
+    first = models.ForeignKey(MockObject, models.CASCADE, related_name="+")
+    second = models.ForeignKey(MockObject, models.CASCADE, related_name="+")
+    objects = CopyManager()
+
+
+class IndexThenKeyMockObject(models.Model):
+    number = models.IntegerField(db_index=True)
+    first = models.ForeignKey(MockObject, models.CASCADE, related_name="+")
+    objects = CopyManager()
+
+
 class UniqueMockObject(models.Model):
     name = models.CharField(max_length=500, unique=True)
     objects = CopyManager()

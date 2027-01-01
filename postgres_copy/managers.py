@@ -105,6 +105,58 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
         """
         getattr(schema_editor, method_name)(*args)
 
+    def exists_in_database(self, kind: str, columns: list[str]) -> bool:
+        """Check whether the table already has a rule or index on some columns.
+
+        A drop that fails is skipped, so what it targeted is still there and
+        must not be created a second time.
+
+        Args:
+            kind: "unique", "index" or "foreign_key".
+            columns: The database column names, in order.
+
+        Returns:
+            True if it is there. Indexes listed in `Meta.indexes` do not count,
+            because they are never dropped.
+
+        Examples:
+            >>> queryset.exists_in_database("unique", ["name"])  # doctest: +SKIP
+        """
+        declared = {index.name for index in self.model._meta.indexes}
+        with self.schema_connection.cursor() as cursor:
+            found = self.schema_connection.introspection.get_constraints(
+                cursor, self.model._meta.db_table
+            )
+        details = typing.cast("dict[str, dict[str, object]]", found)
+        return any(
+            info[kind] and info["columns"] == columns and name not in declared
+            for name, info in details.items()
+        )
+
+    def missing_together(
+        self, kind: str, groups: typing.Iterable[typing.Sequence[str]]
+    ) -> list[typing.Sequence[str]]:
+        """Pick the multi-column rules or indexes that the table lacks.
+
+        Args:
+            kind: "unique" or "index".
+            groups: Groups of field names, as in `unique_together`.
+
+        Returns:
+            The groups that are not in the database.
+
+        Examples:
+            >>> queryset.missing_together("unique", [("a", "b")])  # doctest: +SKIP
+        """
+        get_field = self.model._meta.get_field
+        return [
+            group
+            for group in groups
+            if not self.exists_in_database(
+                kind, [getattr(get_field(name), "column", name) for name in group]
+            )
+        ]
+
     def drop_constraints(self) -> None:
         """Drop constraints on the model and its fields."""
         logger.debug("Dropping constraints from %s", self.model.__name__)
@@ -155,15 +207,17 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
         with self.schema_connection.schema_editor() as schema_editor:
             # Add any "unique_together" constraints from the database
             # NOTE: "unique_together" may be deprecated in the future
-            if getattr(self.model._meta, "unique_together", False):
-                logger.debug(
-                    "Adding unique_together of %s", self.model._meta.unique_together
-                )
-                args = (self.model, (), self.model._meta.unique_together)
+            missing = self.missing_together("unique", self.model._meta.unique_together)
+            if missing:
+                logger.debug("Adding unique_together of %s", missing)
+                args = (self.model, (), missing)
                 self.restore_schema(schema_editor, "alter_unique_together", args)
 
             # Add any constraints to the fields
             for field in self.constrained_fields:
+                column = getattr(field, "column", field.name)
+                if self.exists_in_database("foreign_key", [column]):
+                    continue
                 logger.debug("Adding constraints to %s", field)
                 field_copy = typing.cast("ToggleableField", field.__copy__())
                 field_copy.db_constraint = False
@@ -177,7 +231,9 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
         """
         logger.debug("Adding indexes to %s", self.model.__name__)
         with self.schema_connection.schema_editor() as schema_editor:
-            index_together = getattr(self.model._meta, "index_together", False)
+            index_together = self.missing_together(
+                "index", getattr(self.model._meta, "index_together", None) or []
+            )
             if index_together:
                 # Add any "index_together" constraints to the database.
                 # NOTE: "index_together has been removed from Django 5.1
@@ -187,6 +243,9 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
 
             # Add any indexes to the fields
             for field in self.indexed_fields:
+                column = getattr(field, "column", field.name)
+                if self.exists_in_database("index", [column]):
+                    continue
                 logger.debug("Restoring index to %s", field)
                 field_copy = typing.cast("ToggleableField", field.__copy__())
                 field_copy.db_index = False
@@ -263,6 +322,11 @@ class CopyQuerySet(ConstraintQuerySet):
                 queryset.drop_indexes()
 
             insert_count = copy_mapping.save(silent=silent)
+
+            # PostgreSQL will not alter a table while foreign key checks are
+            # still waiting, so run them now.
+            if drop_constraints or drop_indexes:
+                queryset.schema_connection.check_constraints()
 
             if drop_constraints:
                 queryset.restore_constraints()
