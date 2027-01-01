@@ -16,6 +16,9 @@ from django.db.models import Field, Model
 
 from .psycopg_compat import CursorProtocol, copy_from
 
+if typing.TYPE_CHECKING:
+    from django.db.backends.postgresql.operations import DatabaseOperations
+
 logger = logging.getLogger(__name__)
 
 
@@ -495,7 +498,9 @@ class CopyMapping:
 
         # Tack on static fields
         for v in self.static_mapping.values():
-            temp_fields.append(f"'{v}'")
+            # The database driver quotes the value, so it stays plain text.
+            ops = typing.cast("DatabaseOperations", self.conn.ops)
+            temp_fields.append(ops.compose_sql("%s", [str(v)]))
 
         # Join it all together
         options["temp_fields"] = ", ".join(temp_fields)

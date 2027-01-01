@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- `static_mapping` values containing quotes are now stored as written. Before,
+  they broke the query, and untrusted values could change the SQL that ran.
 - A failed `from_csv` no longer removes constraints or indexes. Before, a
   duplicate row under `unique_together` was loaded and the rule was silently
   lost. Now the error is raised and nothing changes.
