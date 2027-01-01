@@ -208,7 +208,7 @@ Seconds taken on one test table with a foreign key, two indexed fields and a `un
 | 10,000,000 | 1,000,000 | 41 | 35 |
 | 10,000,000 | 5,000,000 | 199 | 58 |
 
-Your results will depend on your tables and server. Only rules set by `unique_together`, relations and `db_index` are dropped, not those in `Meta.indexes` or `Meta.constraints`. While they are dropped, other queries on the table wait until the load finishes, and the load cannot run inside a transaction block.
+Your results will depend on your tables and server. Rules set by `unique_together`, relations and `db_index` are dropped, as are the indexes in `Meta.indexes`. Rules in `Meta.constraints` stay in place. While they are dropped, other queries on the table wait until the load finishes, and the load cannot run inside a transaction block.
 
 ### Loading only some columns
 

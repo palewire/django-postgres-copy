@@ -19,6 +19,7 @@ the documentation.
 
 ### Fixed
 
+- `drop_indexes=True` now also drops and rebuilds the indexes in `Meta.indexes`.
 - `from_csv` called after `using()` or `db_manager()` now loads into that
   database. Before, the rows went to the default database. The `using`
   argument still takes priority.
