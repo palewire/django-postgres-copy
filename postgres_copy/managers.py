@@ -105,7 +105,9 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
         """
         getattr(schema_editor, method_name)(*args)
 
-    def exists_in_database(self, kind: str, columns: list[str]) -> bool:
+    def exists_in_database(
+        self, kind: typing.Literal["unique", "index", "foreign_key"], columns: list[str]
+    ) -> bool:
         """Check whether the table already has a rule or index on some columns.
 
         A drop that fails is skipped, so what it targeted is still there and
@@ -128,14 +130,16 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
             found = self.schema_connection.introspection.get_constraints(
                 cursor, self.model._meta.db_table
             )
-        details = typing.cast("dict[str, dict[str, object]]", found)
+        details: typing.Mapping[str, typing.Mapping[str, object]] = found
         return any(
             info[kind] and info["columns"] == columns and name not in declared
             for name, info in details.items()
         )
 
     def missing_together(
-        self, kind: str, groups: typing.Iterable[typing.Sequence[str]]
+        self,
+        kind: typing.Literal["unique", "index", "foreign_key"],
+        groups: typing.Iterable[typing.Sequence[str]],
     ) -> list[typing.Sequence[str]]:
         """Pick the multi-column rules or indexes that the table lacks.
 
@@ -183,14 +187,6 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
         """Drop indexes on the model and its fields."""
         logger.debug("Dropping indexes from %s", self.model.__name__)
         with self.schema_connection.schema_editor() as schema_editor:
-            index_together = getattr(self.model._meta, "index_together", False)
-            if index_together:
-                # Remove any "index_together" constraints
-                # NOTE: "index_together has been removed from Django 5.1
-                logger.debug("Dropping index_together of %s", index_together)
-                args = (self.model, index_together, ())
-                self.edit_schema(schema_editor, "alter_index_together", args)
-
             # Remove any field indexes
             for field in self.indexed_fields:
                 logger.debug("Dropping index from %s", field)
@@ -232,16 +228,6 @@ class ConstraintQuerySet(models.QuerySet[models.Model]):
         """
         logger.debug("Adding indexes to %s", self.model.__name__)
         with self.schema_connection.schema_editor() as schema_editor:
-            index_together = self.missing_together(
-                "index", getattr(self.model._meta, "index_together", None) or []
-            )
-            if index_together:
-                # Add any "index_together" constraints to the database.
-                # NOTE: "index_together has been removed from Django 5.1
-                logger.debug("Restoring index_together of %s", index_together)
-                args = (self.model, (), index_together)
-                self.restore_schema(schema_editor, "alter_index_together", args)
-
             # Add any indexes to the fields
             for field in self.indexed_fields:
                 column = getattr(field, "column", field.name)

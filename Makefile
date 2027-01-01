@@ -101,6 +101,13 @@ coverage: ## Enforce coverage for PACKAGE
 	@test -n "$(PACKAGE)" || { echo "Set PACKAGE to the library import name."; exit 2; }
 	$(RUN) pytest $(TEST_ARGS) --cov="$(PACKAGE)" --cov-branch --cov-report=term-missing:skip-covered --cov-fail-under="$(COVERAGE_FAIL_UNDER)"
 
+coverage-all: ## Require full coverage, counting both database drivers (needs PostgreSQL)
+	$(MAKE) install-test DRIVER=psycopg
+	$(RUN) pytest --cov=postgres_copy --cov-branch --cov-report= --cov-fail-under=0
+	$(MAKE) install-test DRIVER=psycopg2
+	$(RUN) pytest --cov=postgres_copy --cov-branch --cov-append --cov-report= --cov-fail-under=0
+	$(RUN) coverage report
+
 build: ## Build source and wheel distributions
 	rm -rf dist
 	$(UV) build --sdist --wheel

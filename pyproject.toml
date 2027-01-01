@@ -133,6 +133,18 @@ select = [
     "DOC403", # pydoclint - no Yields section without yield
     "DOC501", # pydoclint - document raised exceptions
     "DOC502", # pydoclint - no Raises section for exceptions not raised
+    "ASYNC",  # flake8-async
+    "C90",    # mccabe - complexity
+    "ERA",    # eradicate - commented-out code
+    "EXE",    # flake8-executable
+    "FIX",    # flake8-fixme - TODO and FIXME comments
+    "FURB",   # refurb
+    "INT",    # flake8-gettext
+    "ISC",    # flake8-implicit-str-concat
+    "PGH",    # pygrep-hooks - blanket ignores
+    "PL",     # pylint, including size limits
+    "PYI",    # flake8-pyi
+    "T10",    # flake8-debugger
 ]
 ignore = [
     "E501",    # Line length
@@ -146,14 +158,29 @@ ignore = [
     "RUF005",  # Allow for adding lists
 ]
 
+# Set to today's largest values. Lower them when code shrinks; never raise them.
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 13
+max-positional-args = 13
+max-branches = 12
+max-returns = 6
+max-statements = 50
+
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
+# Existing findings. Remove these as the scripts are simplified; add no more.
+"scripts/worktree_prune.py" = ["C901", "PLR0911", "PLR0912"]
+"scripts/check_suppression_inventory.py" = ["PLW2901"]
 "tests/*" = [
     "D",       # Docstrings
     "DOC",     # Docstring sections
     "ANN",     # Annotations
+    "PLR2004", # Expected values are plain numbers
     "S105",    # Possible hardcoded password
     "S108",    # Temp directory
     "C408",    # dict() calls keep the test data readable
@@ -198,6 +225,12 @@ relative_files = true
 source = ["postgres_copy"]
 omit = ["*/__pycache__/*"]
 
+# Measured across both database drivers with `make coverage-all`.
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+skip_covered = true
+
 [tool.ty.environment]
 python-version = "3.11"
 
@@ -217,18 +250,10 @@ exclude = [
 ]
 
 [tool.ty.rules]
-invalid-argument-type = "error"
-invalid-explicit-return = "error"
-invalid-typed-dict-key = "error"
-invalid-assignment = "error"
-incompatible-method-override = "error"
-missing-attribute = "error"
-possibly-missing-attribute = "error"
-missing-type-argument = "error"
-no-matching-overload = "error"
-unsound-return = "error"
-possibly-unresolved-reference = "warn"
-unused-ignore-comment = "error"
+# Every rule is an error. Do not relax this.
+all = "error"
+# typing.override needs Python 3.12, and this package supports 3.11.
+missing-override-decorator = "ignore"
 
 [tool.deptry]
 extend_exclude = ["tests", "docs", "scripts"]
