@@ -6,12 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-31
+
 ### Added
 
 - Add `make` targets for checking, testing, building, and documenting the
   project, and an `AGENTS.md` guide for people and assistants.
-- Test against Django 5.2, 6.0, and 6.1 on Python 3.11 to 3.14, with both
-  psycopg 3 and psycopg 2.
+- Test against Django 5.2, 6.0, and 6.1 on Python 3.11 to 3.15 (3.15 with
+  Django 6.1 only), with both psycopg 3 and psycopg 2, on PostgreSQL 18 and 19.
 - Add `psycopg` and `psycopg2` optional dependencies, so
   `pip install django-postgres-copy[psycopg]` installs a driver.
 
@@ -38,4 +40,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Pin GitHub Actions to current releases, run them with read-only permissions,
   and add CodeQL and OpenSSF Scorecard scans.
 
-[Unreleased]: https://github.com/palewire/django-postgres-copy/compare/2.8.0...HEAD
+[Unreleased]: https://github.com/palewire/django-postgres-copy/compare/2.9.0...HEAD
+[2.9.0]: https://github.com/palewire/django-postgres-copy/compare/2.8.0...2.9.0

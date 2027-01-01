@@ -34,7 +34,8 @@ PG_HOST=127.0.0.1 PG_PORT=5432 make test
 ```
 
 Test against a specific Django release with `make test DJANGO="Django~=5.2.0"`.
-Supported versions are Python 3.11 to 3.14 and Django 5.2, 6.0, and 6.1.
+Supported versions are Python 3.11 to 3.15 (3.15 with Django 6.1
+only), Django 5.2, 6.0, and 6.1, and PostgreSQL 18 and 19.
 
 ## Documentation
 
